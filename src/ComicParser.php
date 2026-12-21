@@ -162,8 +162,12 @@ final class ComicParser
      * ends them with a period — "SPLASH.", "BIG PANEL." — not a colon. The
      * caps test is ASCII, mirroring isUpper() in editor.js so both surfaces
      * agree; a cue in Lao or Thai still gets a beat by writing the ###.
+     *
+     * Public so ComicTidy asks the same question rather than keeping a copy.
+     * It answers for the line alone: the caller still has to be inside a
+     * panel, and past the heading checks, as parse() is when it asks.
      */
-    private function isCue(string $t): bool
+    public function isCue(string $t): bool
     {
         if (!preg_match('/^([^:\n]{1,40}):/u', $t, $m)) {
             return false;
