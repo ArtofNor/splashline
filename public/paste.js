@@ -14,9 +14,12 @@
  * plain text in and plain text out with no DOM anywhere in it, which is what
  * lets tests/paste.test.js run the whole thing under Node.
  *
- * It also owns the three classification primitives editor.js shares with it —
- * isUpper, isCharacter and TRANSITION_END — so that the rules with tests are
- * the rules the live surface uses.
+ * tidyComic() is the comic side: it fixes the format slips a script picks up
+ * on its way through a chat window.
+ *
+ * It also owns the four classification primitives editor.js shares with it —
+ * isUpper, isCharacter, isCue and TRANSITION_END — so that the rules with
+ * tests are the rules the live surface uses.
  */
 var Paste = (function () {
   'use strict';
@@ -350,11 +353,149 @@ var Paste = (function () {
     return lead + out.map(function (blk) { return blk.join('\n'); }).join('\n\n');
   }
 
+  /*
+   * Tidying a comic script as it is pasted. The first two rules are
+   * ComicTidy's, and tests/tidy-examples.json holds both copies to the same
+   * answers. The other two are for what a chat window adds around a script:
+   *
+   *   - A cue split from its indented words is joined to them with one tab.
+   *   - A heading or a cue with no blank line above it gets one.
+   *   - A bold cue ("**NOI:** Sorry!") loses its asterisks, which the parser
+   *     would otherwise print as part of the name and the line.
+   *   - A code fence on the paste's first or last line goes.
+   *
+   * Marks and white space change, never a word. Page and panel numbers stay:
+   * a person may have typed them on purpose.
+   */
+
+  // A bare cue opens a beat without the ###, mirroring isCue() in
+  // ComicParser. Caps is what keeps prose out ("The convention: ..."), and
+  // panel-type keywords end in a period rather than a colon, so SPLASH. and
+  // BIG PANEL. are unaffected.
+  function isCue(t) {
+    var m = /^([^:\n]{1,40}):/.exec(t);
+    return !!m && isUpper(m[1]);
+  }
+
+  var FENCE = /^`{3,}[\w-]*$/;
+  var BOLD_CUE = /^\*\*([^*:]+)(?::\*\*|\*\*:)\s*(.*)$/;
+
+  /** A bold cue without its asterisks, or the text as it came. */
+  function plainCue(t) {
+    var m = BOLD_CUE.exec(t);
+    // "**PANEL 1:**" that lost its ## is a heading, not someone speaking.
+    if (!m || !isCue(m[1] + ':') || /^(PAGE|PANEL)S?\b/.test(m[1].trim())) return t;
+    return m[1].trim() + ':' + (m[2] === '' ? '' : '\t' + m[2]);
+  }
+
+  /** An indented line of plain words: not a heading, a cue or a [note]. */
+  function isWords(line) {
+    var t = line.trim();
+    return t !== '' && /^[\t ]/.test(line) && t.charAt(0) !== '#'
+      && !/^\[.*\]$/.test(t) && !isCue(t);
+  }
+
+  /**
+   * Tidy lines `from` to `to` of a whole script, counted from 0. The script
+   * around them is read, because a cue is only a cue inside a panel, and is
+   * never changed: the one thing added outside is the blank line that a
+   * heading or cue straight after the paste needs. `last` is where line `to`
+   * ended up, so the caret can be put back.
+   *
+   * `before` and `after` count the characters that were already on the first
+   * and last lines, for a paste that landed inside a line. A first line that
+   * opens with the writer's own text is theirs, and only a fence leaves it.
+   */
+  function tidyComic(text, from, to, before, after) {
+    var lines = text.split('\n');
+    if (from === undefined) from = 0;
+    if (to === undefined) to = lines.length - 1;
+    var fixed = { joined: 0, blanks: 0, bold: 0, fences: 0 };
+
+    var own = lines[from].slice(0, before || 0);
+    if (own.trim() !== '') {
+      if (FENCE.test(lines[from].slice(own.length).trim())) {
+        lines[from] = own;
+        fixed.fences++;
+      }
+      from++;
+    }
+    var cut = lines[to].length - (after || 0);
+    if (after && FENCE.test(lines[to].slice(0, cut).trim())) {
+      lines[to] = lines[to].slice(cut);
+      fixed.fences++;
+    }
+
+    // The first and last lines that say anything are the only ones a fence
+    // is taken from.
+    var first = from;
+    var end = to;
+    while (first < to && lines[first].trim() === '') first++;
+    while (end > from && lines[end].trim() === '') end--;
+
+    var out = [];
+    var last = 0;
+    var started = false; // Seen a page yet? Panels above one stay preamble.
+    var inPanel = false;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var mine = i >= from && i <= to;
+      var t = line.trim();
+
+      if ((i === first || i === end) && mine && FENCE.test(t)) {
+        fixed.fences++;
+        last = Math.max(0, out.length - 1);
+        continue;
+      }
+
+      var opens = false; // Does this line open a page, a panel or a beat?
+      var cue = '';
+      var m = /^(#{1,3})(?:\s+(.*))?$/.exec(t);
+      if (m && m[1] === '#') {
+        opens = started = true;
+        inPanel = false;
+      } else if (m && m[1] === '##') {
+        if (started) opens = inPanel = true;
+      } else if (inPanel) {
+        var body = m ? (m[2] || '').trim() : t;
+        var plain = mine ? plainCue(body) : body;
+        if (plain !== body) {
+          line = (m ? '### ' : '') + plain;
+          fixed.bold++;
+        }
+        opens = !!m || isCue(plain);
+        if (opens) cue = plain;
+      }
+
+      var at = i;
+      if (mine && i < to && /^[^:]+:$/.test(cue) && isWords(lines[i + 1])) {
+        line = line.trimEnd() + '\t' + lines[i + 1].trim();
+        fixed.joined++;
+        i++;
+      }
+
+      if (opens && (mine || at === to + 1) && out.length && out[out.length - 1].trim() !== '') {
+        out.push('');
+        fixed.blanks++;
+      }
+      out.push(line);
+      if (mine) last = out.length - 1;
+    }
+
+    // A paste that was nothing but its fences still leaves a line to be on.
+    if (out.length === 0) out.push('');
+    fixed.text = out.join('\n');
+    fixed.last = last;
+    return fixed;
+  }
+
   return {
     isUpper: isUpper,
     isCharacter: isCharacter,
+    isCue: isCue,
     TRANSITION_END: TRANSITION_END,
     fromPrinted: fromPrinted,
+    tidyComic: tidyComic,
     // Exposed for the tests, which pin these separately from the whole run:
     // the guard that decides whether to touch the paste at all, and the two
     // reconstructions that do the guessing.

@@ -1,0 +1,72 @@
+[
+  {
+    "name": "a split cue is joined with one tab",
+    "in": "# A\n\n## x\n\nNOI:\n\tSorry!",
+    "out": "# A\n\n## x\n\nNOI:\tSorry!"
+  },
+  {
+    "name": "a caps note, spaces for the tab",
+    "in": "# A\n\n## x\n\nBO (WHISPER):\n    Quiet.",
+    "out": "# A\n\n## x\n\nBO (WHISPER):\tQuiet."
+  },
+  {
+    "name": "the long form",
+    "in": "# A\n\n## x\n\n### NOI:\n\tSorry!",
+    "out": "# A\n\n## x\n\n### NOI:\tSorry!"
+  },
+  {
+    "name": "a cue that has its words",
+    "in": "# A\n\n## x\n\nNOI:\tSorry!\n\tI mean it.",
+    "out": "# A\n\n## x\n\nNOI:\tSorry!\n\tI mean it."
+  },
+  {
+    "name": "words that are not indented",
+    "in": "# A\n\n## x\n\nNOI:\nSorry!",
+    "out": "# A\n\n## x\n\nNOI:\nSorry!"
+  },
+  {
+    "name": "a blank line between cue and words",
+    "in": "# A\n\n## x\n\nNOI:\n\n\tSorry!",
+    "out": "# A\n\n## x\n\nNOI:\n\n\tSorry!"
+  },
+  {
+    "name": "an indented cue is its own beat",
+    "in": "# A\n\n## x\n\nNOI:\n\tMAI:\tWhat?",
+    "out": "# A\n\n## x\n\nNOI:\n\n\tMAI:\tWhat?"
+  },
+  {
+    "name": "not cues",
+    "in": "CONTACT:\n\tnoi@example.com\n\n# A\n\n## CLOSE ON:\n\tthe key.\n\nOn a shelf:\n\ta jar.",
+    "out": "CONTACT:\n\tnoi@example.com\n\n# A\n\n## CLOSE ON:\n\tthe key.\n\nOn a shelf:\n\ta jar."
+  },
+  {
+    "name": "blank lines before headings and cues",
+    "in": "# A\n## one\n## two\nNOI:\tHi.\nMAI:\tHi.\n# B\n## x",
+    "out": "# A\n\n## one\n\n## two\n\nNOI:\tHi.\n\nMAI:\tHi.\n\n# B\n\n## x"
+  },
+  {
+    "name": "none inside a description or a speech",
+    "in": "# A\n\n## She stops\nat the door.\n\nNOI:\tSorry.\nI mean it.\n[beat]",
+    "out": "# A\n\n## She stops\nat the door.\n\nNOI:\tSorry.\nI mean it.\n[beat]"
+  },
+  {
+    "name": "extra blank lines are kept",
+    "in": "# A\n\n\n## x\n\n\n\nNOI:\tHi.",
+    "out": "# A\n\n\n## x\n\n\n\nNOI:\tHi."
+  },
+  {
+    "name": "panels above the first page",
+    "in": "## loose\n## panels\n# A",
+    "out": "## loose\n## panels\n\n# A"
+  },
+  {
+    "name": "numbers stay",
+    "in": "# PAGE 1 - A\n## **PANEL 1:** one\nNOI:\tHi.",
+    "out": "# PAGE 1 - A\n\n## **PANEL 1:** one\n\nNOI:\tHi."
+  },
+  {
+    "name": "tabs inside dialogue",
+    "in": "# A\n\n## x\n\nKEO:\t(small)\tHa.",
+    "out": "# A\n\n## x\n\nKEO:\t(small)\tHa."
+  }
+]

@@ -34,10 +34,11 @@
 
   // --- Classification (mirrors FountainParser::parseBody) --------------------
 
-  // The three the live classifier shares with the paste formatter, which
+  // The four the live classifier shares with the paste formatter, which
   // owns them because it is the one with tests. See public/paste.js.
   var isUpper = Paste.isUpper;
   var isCharacter = Paste.isCharacter;
+  var isCue = Paste.isCue;
   var TRANSITION_END = Paste.TRANSITION_END;
 
   // Sahtu comic scripts classify by Markdown heading level instead. A script
@@ -54,15 +55,6 @@
       || /^##\s+\*\*/m.test(text)
       || /^###\s+[^:\n]+:/m.test(text)) return true;
     return /\.md$/i.test(filenameEl.value.trim() || originalEl.value);
-  }
-
-  // A bare cue opens a beat without the ###, mirroring isCue() in
-  // ComicParser. Caps is what keeps prose out ("The convention: ..."), and
-  // panel-type keywords end in a period rather than a colon, so SPLASH. and
-  // BIG PANEL. are unaffected.
-  function isCue(t) {
-    var m = /^([^:\n]{1,40}):/.exec(t);
-    return !!m && isUpper(m[1]);
   }
 
   // Levels come from each line's absorbed marker, or from the text of the line
@@ -334,13 +326,16 @@
     return { mark: m[1], label: l ? l[1].trim().replace(/:$/, '') : null, body: body };
   }
 
+  /** What a line's absorbed mark and label put in front of its source. */
+  function markText(div) {
+    var mark = markOf(div);
+    var body = (div.getAttribute('data-raw') || '') + sourceOf(div);
+    if (!mark) return '';
+    return body === '' ? mark : mark + ' ' + (div.getAttribute('data-raw') || '');
+  }
+
   function getText() {
-    return lineDivs().map(function (d) {
-      var mark = markOf(d);
-      var body = (d.getAttribute('data-raw') || '') + sourceOf(d);
-      if (!mark) return body;
-      return body === '' ? mark : mark + ' ' + body;
-    }).join('\n');
+    return lineDivs().map(function (d) { return markText(d) + sourceOf(d); }).join('\n');
   }
 
   // Ensure the surface is a flat list of line divs with at least one line.
@@ -530,18 +525,31 @@
     return posOf(range.startContainer, range.startOffset);
   }
 
-  // Enter, Tab and paste rewrite line text by hand, so they have to do what
+  /**
+   * Whether a selection ending at this offset takes in the line's mark. At the
+   * head of the line it has not reached it, unless this is an empty last line
+   * and there is nowhere further to go.
+   */
+  function reaches(div, offset) {
+    return offset > 0 || (sourceOf(div) === '' && !div.nextSibling);
+  }
+
+  // Enter, Tab, cut and paste rewrite line text by hand, so they have to do what
   // the browser would have done first: replace the selection. Reading only the
   // range's start treats selected text as a collapsed caret, which left the
   // selection sitting there while the edit landed beside it — pasting over a
   // selected word kept the word.
+  //
+  // A selection can stop at the head of a heading, whose mark is not in its
+  // text. The heading was not selected, so its mark is answered with, for a
+  // caller that gives it a line of its own again.
   function deleteSelection() {
     var sel = window.getSelection();
-    if (!sel.rangeCount || sel.isCollapsed) return;
+    if (!sel.rangeCount || sel.isCollapsed) return '';
     var range = sel.getRangeAt(0);
     var from = posOf(range.startContainer, range.startOffset);
     var to = posOf(range.endContainer, range.endOffset);
-    if (!from || !to) return;
+    if (!from || !to) return '';
 
     // Both ends go back to plain source first: slicing the view would drop
     // whatever the view was hiding.
@@ -549,6 +557,7 @@
     to.offset = to.div === from.div ? toSource(sourceOf(to.div), to.offset) : raw(to.div, to.offset);
     var head = from.div.textContent.slice(0, from.offset);
     var tail = to.div.textContent.slice(to.offset);
+    var mark = from.div !== to.div && !reaches(to.div, to.offset) ? markText(to.div) : '';
     if (from.div !== to.div) { // A selection across lines closes the gap.
       for (var n = from.div.nextSibling; n && n !== to.div; ) {
         var next = n.nextSibling;
@@ -556,10 +565,20 @@
         n = next;
       }
       editor.removeChild(to.div);
+      // A heading selected from its head is gone whole. Its mark is not in the
+      // text, so it would otherwise stay behind and make a heading of the
+      // first line pasted over it.
+      if (head === '') {
+        setMark(from.div, '');
+        from.div.removeAttribute('data-raw');
+        from.div.removeAttribute('data-label');
+        tail = mark + tail;
+      }
     }
     setDivText(from.div, head + tail);
     restyle();
     placeCaret(from.div, head.length);
+    return mark;
   }
 
   /**
@@ -673,22 +692,34 @@
     return true;
   }
 
+  /**
+   * Put text in at the caret. Text of several lines answers with where it
+   * landed: its first and last lines, and how many characters were already on
+   * them, before the caret and after it.
+   */
   function insertMultiline(text) {
-    deleteSelection();
+    var mark = deleteSelection();
     var c = caretLine();
-    if (!c) return;
+    if (!c) return null;
     c.offset = raw(c.div, c.offset);
     var lineText = c.div.textContent;
     var before = lineText.slice(0, c.offset);
     var after = lineText.slice(c.offset);
     var parts = text.replace(/\r\n?/g, '\n').split('\n');
 
+    // A heading the replaced selection stopped at keeps its mark when the text
+    // ends in a line break, and is joined to the last line without it if not.
+    if (mark) {
+      if (before === '') after = after.slice(mark.length);
+      if (parts.length > 1 && parts[parts.length - 1] === '') after = mark + after;
+    }
+
     // One line lands on the line being edited, which keeps its marks as text.
     if (parts.length === 1) {
       setDivText(c.div, before + parts[0] + after);
       restyle();
       placeCaret(c.div, (before + parts[0]).length);
-      return;
+      return null;
     }
 
     setDivText(c.div, before + parts[0]);
@@ -715,6 +746,8 @@
     // of the last line once `after` is discounted — measured after absorbing,
     // so a swallowed marker doesn't push it past the end.
     placeCaret(ref, Math.max(0, ref.textContent.length - after.length));
+    var to = lineDivs().indexOf(ref);
+    return { from: to - parts.length + 1, to: to, before: before.length, after: after.length };
   }
 
   // --- Inline emphasis -------------------------------------------------------
@@ -822,14 +855,6 @@
   var closed = false;    // The last step ended a word, so it can't grow.
   var lastWord = false;  // The last character typed was part of a word.
 
-  /** A line's characters that sit in front of its source in getText(). */
-  function prefixLength(div) {
-    var mark = markOf(div);
-    var raw = div.getAttribute('data-raw') || '';
-    var body = raw + sourceOf(div);
-    return (mark ? mark.length + (body === '' ? 0 : 1) : 0) + raw.length;
-  }
-
   function snapshot() {
     var caret = { line: 0, offset: 0 };
     var c = caretLine();
@@ -837,7 +862,7 @@
       // The live line shows its source; any other shows the view, which hides
       // asterisks, so the offset is mapped back the same way raw() does.
       var at = c.div.getAttribute('data-src') === null ? c.offset : toSource(sourceOf(c.div), c.offset);
-      caret = { line: lineDivs().indexOf(c.div), offset: prefixLength(c.div) + at };
+      caret = { line: lineDivs().indexOf(c.div), offset: markText(c.div).length + at };
     }
     return { text: getText(), caret: caret };
   }
@@ -1051,15 +1076,19 @@
     div.psig = signature(div.className, div === live, sourceOf(div));
   }
 
-  // Copying from a rendered line must yield what the writer wrote, not what
-  // the view shows, or the asterisks would quietly vanish on the way out.
-  editor.addEventListener('copy', function (e) {
+  /**
+   * The selection as the writer wrote it, not as the view shows it, or the
+   * asterisks and the # and ## would quietly vanish on the way out. A heading
+   * brings its mark when the selection covers its head and runs over more than
+   * one line; words picked out of a single heading are only words.
+   */
+  function selectedSource() {
     var sel = window.getSelection();
-    if (!sel.rangeCount || sel.isCollapsed) return;
+    if (!sel.rangeCount || sel.isCollapsed) return null;
     var r = sel.getRangeAt(0);
     var from = posOf(r.startContainer, r.startOffset);
     var to = posOf(r.endContainer, r.endOffset);
-    if (!from || !to) return;
+    if (!from || !to) return null;
 
     var parts = [];
     for (var d = from.div; d; d = d.nextSibling) {
@@ -1067,13 +1096,49 @@
       var src = sourceOf(d);
       var a = d === from.div ? toSource(src, from.offset) : 0;
       var b = d === to.div ? toSource(src, to.offset) : src.length;
-      parts.push(src.slice(a, b));
+      var marked = from.div !== to.div && a === 0
+        && (d !== to.div || reaches(d, b));
+      parts.push((marked ? markText(d) : '') + src.slice(a, b));
       if (d === to.div) break;
     }
-    e.clipboardData.setData('text/plain', parts.join('\n'));
+    return parts.join('\n');
+  }
+
+  editor.addEventListener('copy', function (e) {
+    var text = selectedSource();
+    if (text === null) return;
+    e.clipboardData.setData('text/plain', text);
     e.preventDefault();
   });
 
+  editor.addEventListener('cut', function (e) {
+    var text = selectedSource();
+    if (text === null) return;
+    e.clipboardData.setData('text/plain', text);
+    e.preventDefault();
+    willEdit('cut');
+    deleteSelection();
+    markDirty();
+  });
+
+  /**
+   * Fix the format slips in a comic script that has just been pasted. It runs
+   * after the paste is settled and is a step of its own, so the first undo
+   * gives back exactly what was pasted and the second takes the paste out.
+   */
+  function tidyPaste(landed) {
+    var old = getText();
+    var tidy = Paste.tidyComic(old, landed.from, landed.to, landed.before, landed.after);
+    if (tidy.text === old) return false;
+    // The caret stays at the end of the paste, counted from the end of its
+    // line because the start is what the tidy may have changed.
+    var line = tidy.text.split('\n')[tidy.last];
+    step('tidy', function () {
+      restore({ text: tidy.text, caret: { line: tidy.last, offset: line.length - landed.after } });
+    });
+    markDirty();
+    return true;
+  }
 
   editor.addEventListener('paste', function (e) {
     e.preventDefault();
@@ -1081,8 +1146,12 @@
     willEdit('paste');
     // Comic scripts are left alone: their pages are numbered "#", which the
     // furniture rules would read as a printer's page number and delete.
-    insertMultiline(comicMode ? text : Paste.fromPrinted(text));
+    var landed = insertMultiline(comicMode ? text : Paste.fromPrinted(text));
     markDirty();
+    if (comicMode && landed && tidyPaste(landed)) {
+      notice = 'Pasted and tidied. Undo to keep it as it came.';
+      setStatus(notice);
+    }
   });
 
   // --- Save ------------------------------------------------------------------
@@ -1094,9 +1163,14 @@
 
   var autosaveTimer = null;
 
+  // Said about the last edit, and kept through the save that follows it, which
+  // would otherwise replace it about a second later. The next edit drops it.
+  var notice = '';
+
   // Every edit ends here, so this is also where its undo step is settled.
   function markDirty() {
     settle();
+    notice = '';
     dirty = true;
     if (autosaveTimer) clearTimeout(autosaveTimer);
     if (filenameEl.value.trim()) {
@@ -1148,7 +1222,7 @@
           // Only clean if nothing changed while the request was in flight.
           if (getText() === sent) {
             dirty = false;
-            setStatus('Saved ✓');
+            setStatus(notice ? 'Saved ✓ ' + notice : 'Saved ✓');
           } else {
             setStatus('Saving…');
             autosaveTimer = setTimeout(save, 300);
