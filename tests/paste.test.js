@@ -310,5 +310,50 @@ check(Paste.restoreBreaks(['Action that finished.', 'MARA', 'Hello.'])
   .join('\n').indexOf('finished.\n\nMARA') > -1,
   'a finished line lets the cue below it open a block');
 
+// --- Tidying a comic paste ----------------------------------------------------
+
+// The rules it shares with ComicTidy, held to the same answers.
+require('./tidy-examples.json').forEach(function (e) {
+  var out = Paste.tidyComic(e.in).text;
+  check(out === e.out, 'shared example: ' + e.name);
+  check(Paste.tidyComic(out).text === out, 'a second pass changes nothing: ' + e.name);
+});
+
+var PANEL = '# A\n\n## x\n\n';
+function tidied(text) { return Paste.tidyComic(PANEL + text).text.slice(PANEL.length); }
+
+check(tidied('**NOI:** Sorry!') === 'NOI:\tSorry!', 'a bold cue loses its asterisks');
+check(tidied('**NOI**: Sorry!') === 'NOI:\tSorry!', 'with the colon outside them too');
+check(tidied('**NOI (OFF):** I **mean** it.') === 'NOI (OFF):\tI **mean** it.', 'bold inside the line stays');
+check(tidied('### **NOI:** Sorry!') === '### NOI:\tSorry!', 'the long form of a bold cue');
+check(tidied('**NOI:**\n\tSorry!') === 'NOI:\tSorry!', 'a bold cue that is split is joined');
+check(tidied('**NOI:**\nSorry!') === 'NOI:\nSorry!', 'its words stay put when they are not indented');
+['**Loud** noise.', '**Note:** hold here.', 'She yells **STOP:** twice.', '**PANEL 2:** Mai.']
+  .forEach(function (t) { check(tidied(t) === t, 'not a bold cue: ' + t); });
+check(Paste.tidyComic('**CONTACT:** noi').text === '**CONTACT:** noi', 'a bold line outside a panel stays');
+
+check(Paste.tidyComic('```markdown\n# A\n\n## x\n```').text === '# A\n\n## x', 'fences around the paste go');
+check(Paste.tidyComic('\n```\n# A\n```\n').text === '\n# A\n', 'blank lines around a fence stay');
+check(tidied('one\n```\ntwo') === 'one\n```\ntwo', 'a fence in the middle stays');
+check(Paste.tidyComic('```\n```').text === '', 'nothing but fences leaves an empty line');
+
+// Only the pasted lines change, read in the light of the script around them.
+var around = '# A\n## old\nNOI:\n\told split\n**MAI:** new\nKEO:\n\tnew split\n## old two\n**BO:** old\n```';
+var part = Paste.tidyComic(around, 4, 6);
+check(part.text === '# A\n## old\nNOI:\n\told split\n\nMAI:\tnew\n\nKEO:\tnew split\n\n## old two\n**BO:** old\n```',
+  'the lines around the paste are left as they were, bar the seam');
+check(part.text.split('\n')[part.last] === 'KEO:\tnew split', 'it says where the last pasted line went');
+check(Paste.tidyComic(PANEL + 'one\nNOI:\n\told words', 4, 5).text === PANEL + 'one\n\nNOI:\n\told words',
+  'words that were already there are not pulled up');
+part = Paste.tidyComic('# A\n\n```\n## x\n```\nold', 2, 4);
+check(part.text === '# A\n\n## x\nold' && part.last === 2, 'a closing fence leaves the caret on the line above');
+
+// A paste that lands inside a line: the text already there is not the paste's.
+part = Paste.tidyComic('## ```markdown\n# A\n\n## x\n```Title: X', 0, 4, 3, 8);
+check(part.text === '## \n\n# A\n\n## x\nTitle: X', 'fences go from a line that has other text');
+check(part.fences === 2, 'and both are counted');
+part = Paste.tidyComic(PANEL + '**NOI:** Hi\n**MAI:** Yo there', 4, 5, 9, 6);
+check(part.text === PANEL + '**NOI:** Hi\n\nMAI:\tYo there', "a first line the writer began is theirs");
+
 process.stdout.write('\n#counts ' + pass + ' ' + fail + '\n');
 process.exit(fail === 0 ? 0 : 1);

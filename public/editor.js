@@ -34,10 +34,11 @@
 
   // --- Classification (mirrors FountainParser::parseBody) --------------------
 
-  // The three the live classifier shares with the paste formatter, which
+  // The four the live classifier shares with the paste formatter, which
   // owns them because it is the one with tests. See public/paste.js.
   var isUpper = Paste.isUpper;
   var isCharacter = Paste.isCharacter;
+  var isCue = Paste.isCue;
   var TRANSITION_END = Paste.TRANSITION_END;
 
   // Sahtu comic scripts classify by Markdown heading level instead. A script
@@ -54,15 +55,6 @@
       || /^##\s+\*\*/m.test(text)
       || /^###\s+[^:\n]+:/m.test(text)) return true;
     return /\.md$/i.test(filenameEl.value.trim() || originalEl.value);
-  }
-
-  // A bare cue opens a beat without the ###, mirroring isCue() in
-  // ComicParser. Caps is what keeps prose out ("The convention: ..."), and
-  // panel-type keywords end in a period rather than a colon, so SPLASH. and
-  // BIG PANEL. are unaffected.
-  function isCue(t) {
-    var m = /^([^:\n]{1,40}):/.exec(t);
-    return !!m && isUpper(m[1]);
   }
 
   // Levels come from each line's absorbed marker, or from the text of the line
@@ -556,6 +548,14 @@
         n = next;
       }
       editor.removeChild(to.div);
+      // A heading selected from its head is gone whole. Its mark is not in the
+      // text, so it would otherwise stay behind and make a heading of the
+      // first line pasted over it.
+      if (head === '') {
+        setMark(from.div, '');
+        from.div.removeAttribute('data-raw');
+        from.div.removeAttribute('data-label');
+      }
     }
     setDivText(from.div, head + tail);
     restyle();
@@ -673,10 +673,15 @@
     return true;
   }
 
+  /**
+   * Put text in at the caret. Text of several lines answers with where it
+   * landed: its first and last lines, and how many characters were already on
+   * them, before the caret and after it.
+   */
   function insertMultiline(text) {
     deleteSelection();
     var c = caretLine();
-    if (!c) return;
+    if (!c) return null;
     c.offset = raw(c.div, c.offset);
     var lineText = c.div.textContent;
     var before = lineText.slice(0, c.offset);
@@ -688,7 +693,7 @@
       setDivText(c.div, before + parts[0] + after);
       restyle();
       placeCaret(c.div, (before + parts[0]).length);
-      return;
+      return null;
     }
 
     setDivText(c.div, before + parts[0]);
@@ -715,6 +720,8 @@
     // of the last line once `after` is discounted — measured after absorbing,
     // so a swallowed marker doesn't push it past the end.
     placeCaret(ref, Math.max(0, ref.textContent.length - after.length));
+    var to = lineDivs().indexOf(ref);
+    return { from: to - parts.length + 1, to: to, before: before.length, after: after.length };
   }
 
   // --- Inline emphasis -------------------------------------------------------
@@ -1074,6 +1081,24 @@
     e.preventDefault();
   });
 
+  /**
+   * Fix the format slips in a comic script that has just been pasted. It runs
+   * after the paste is settled and is a step of its own, so the first undo
+   * gives back exactly what was pasted and the second takes the paste out.
+   */
+  function tidyPaste(landed) {
+    var old = getText();
+    var tidy = Paste.tidyComic(old, landed.from, landed.to, landed.before, landed.after);
+    if (tidy.text === old) return false;
+    // The caret stays at the end of the paste, counted from the end of its
+    // line because the start is what the tidy may have changed.
+    var line = tidy.text.split('\n')[tidy.last];
+    step('tidy', function () {
+      restore({ text: tidy.text, caret: { line: tidy.last, offset: line.length - landed.after } });
+    });
+    markDirty();
+    return true;
+  }
 
   editor.addEventListener('paste', function (e) {
     e.preventDefault();
@@ -1081,8 +1106,12 @@
     willEdit('paste');
     // Comic scripts are left alone: their pages are numbered "#", which the
     // furniture rules would read as a printer's page number and delete.
-    insertMultiline(comicMode ? text : Paste.fromPrinted(text));
+    var landed = insertMultiline(comicMode ? text : Paste.fromPrinted(text));
     markDirty();
+    if (comicMode && landed && tidyPaste(landed)) {
+      notice = 'Pasted and tidied. Undo to keep it as it came.';
+      setStatus(notice);
+    }
   });
 
   // --- Save ------------------------------------------------------------------
@@ -1094,9 +1123,14 @@
 
   var autosaveTimer = null;
 
+  // Said about the last edit, and kept through the save that follows it, which
+  // would otherwise replace it about a second later. The next edit drops it.
+  var notice = '';
+
   // Every edit ends here, so this is also where its undo step is settled.
   function markDirty() {
     settle();
+    notice = '';
     dirty = true;
     if (autosaveTimer) clearTimeout(autosaveTimer);
     if (filenameEl.value.trim()) {
@@ -1148,7 +1182,7 @@
           // Only clean if nothing changed while the request was in flight.
           if (getText() === sent) {
             dirty = false;
-            setStatus('Saved ✓');
+            setStatus(notice ? 'Saved ✓ ' + notice : 'Saved ✓');
           } else {
             setStatus('Saving…');
             autosaveTimer = setTimeout(save, 300);

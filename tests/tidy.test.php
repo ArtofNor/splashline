@@ -110,3 +110,10 @@ check(!str_contains(str_replace("\r\n", '', $tidy($fixtures[2])['text']), "\n"),
 $sample = (string) file_get_contents(__DIR__ . '/../scripts/comic-sample.md');
 $out = $tidy($sample);
 check($out['text'] === $sample, 'the comic sample passes through unchanged');
+
+// --- The examples the paste tidy in public/paste.js has to agree with ----------
+$examples = json_decode((string) file_get_contents(__DIR__ . '/tidy-examples.json'), true);
+check(is_array($examples) && $examples !== [], 'the shared examples load');
+foreach ($examples as $e) {
+    check($tidy($e['in'])['text'] === $e['out'], "shared example: {$e['name']}");
+}
