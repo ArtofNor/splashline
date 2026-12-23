@@ -326,13 +326,16 @@
     return { mark: m[1], label: l ? l[1].trim().replace(/:$/, '') : null, body: body };
   }
 
+  /** What a line's absorbed mark and label put in front of its source. */
+  function markText(div) {
+    var mark = markOf(div);
+    var body = (div.getAttribute('data-raw') || '') + sourceOf(div);
+    if (!mark) return '';
+    return body === '' ? mark : mark + ' ' + (div.getAttribute('data-raw') || '');
+  }
+
   function getText() {
-    return lineDivs().map(function (d) {
-      var mark = markOf(d);
-      var body = (d.getAttribute('data-raw') || '') + sourceOf(d);
-      if (!mark) return body;
-      return body === '' ? mark : mark + ' ' + body;
-    }).join('\n');
+    return lineDivs().map(function (d) { return markText(d) + sourceOf(d); }).join('\n');
   }
 
   // Ensure the surface is a flat list of line divs with at least one line.
@@ -522,18 +525,31 @@
     return posOf(range.startContainer, range.startOffset);
   }
 
-  // Enter, Tab and paste rewrite line text by hand, so they have to do what
+  /**
+   * Whether a selection ending at this offset takes in the line's mark. At the
+   * head of the line it has not reached it, unless this is an empty last line
+   * and there is nowhere further to go.
+   */
+  function reaches(div, offset) {
+    return offset > 0 || (sourceOf(div) === '' && !div.nextSibling);
+  }
+
+  // Enter, Tab, cut and paste rewrite line text by hand, so they have to do what
   // the browser would have done first: replace the selection. Reading only the
   // range's start treats selected text as a collapsed caret, which left the
   // selection sitting there while the edit landed beside it — pasting over a
   // selected word kept the word.
+  //
+  // A selection can stop at the head of a heading, whose mark is not in its
+  // text. The heading was not selected, so its mark is answered with, for a
+  // caller that gives it a line of its own again.
   function deleteSelection() {
     var sel = window.getSelection();
-    if (!sel.rangeCount || sel.isCollapsed) return;
+    if (!sel.rangeCount || sel.isCollapsed) return '';
     var range = sel.getRangeAt(0);
     var from = posOf(range.startContainer, range.startOffset);
     var to = posOf(range.endContainer, range.endOffset);
-    if (!from || !to) return;
+    if (!from || !to) return '';
 
     // Both ends go back to plain source first: slicing the view would drop
     // whatever the view was hiding.
@@ -541,6 +557,7 @@
     to.offset = to.div === from.div ? toSource(sourceOf(to.div), to.offset) : raw(to.div, to.offset);
     var head = from.div.textContent.slice(0, from.offset);
     var tail = to.div.textContent.slice(to.offset);
+    var mark = from.div !== to.div && !reaches(to.div, to.offset) ? markText(to.div) : '';
     if (from.div !== to.div) { // A selection across lines closes the gap.
       for (var n = from.div.nextSibling; n && n !== to.div; ) {
         var next = n.nextSibling;
@@ -555,11 +572,13 @@
         setMark(from.div, '');
         from.div.removeAttribute('data-raw');
         from.div.removeAttribute('data-label');
+        tail = mark + tail;
       }
     }
     setDivText(from.div, head + tail);
     restyle();
     placeCaret(from.div, head.length);
+    return mark;
   }
 
   /**
@@ -679,7 +698,7 @@
    * them, before the caret and after it.
    */
   function insertMultiline(text) {
-    deleteSelection();
+    var mark = deleteSelection();
     var c = caretLine();
     if (!c) return null;
     c.offset = raw(c.div, c.offset);
@@ -687,6 +706,13 @@
     var before = lineText.slice(0, c.offset);
     var after = lineText.slice(c.offset);
     var parts = text.replace(/\r\n?/g, '\n').split('\n');
+
+    // A heading the replaced selection stopped at keeps its mark when the text
+    // ends in a line break, and is joined to the last line without it if not.
+    if (mark) {
+      if (before === '') after = after.slice(mark.length);
+      if (parts.length > 1 && parts[parts.length - 1] === '') after = mark + after;
+    }
 
     // One line lands on the line being edited, which keeps its marks as text.
     if (parts.length === 1) {
@@ -829,14 +855,6 @@
   var closed = false;    // The last step ended a word, so it can't grow.
   var lastWord = false;  // The last character typed was part of a word.
 
-  /** A line's characters that sit in front of its source in getText(). */
-  function prefixLength(div) {
-    var mark = markOf(div);
-    var raw = div.getAttribute('data-raw') || '';
-    var body = raw + sourceOf(div);
-    return (mark ? mark.length + (body === '' ? 0 : 1) : 0) + raw.length;
-  }
-
   function snapshot() {
     var caret = { line: 0, offset: 0 };
     var c = caretLine();
@@ -844,7 +862,7 @@
       // The live line shows its source; any other shows the view, which hides
       // asterisks, so the offset is mapped back the same way raw() does.
       var at = c.div.getAttribute('data-src') === null ? c.offset : toSource(sourceOf(c.div), c.offset);
-      caret = { line: lineDivs().indexOf(c.div), offset: prefixLength(c.div) + at };
+      caret = { line: lineDivs().indexOf(c.div), offset: markText(c.div).length + at };
     }
     return { text: getText(), caret: caret };
   }
@@ -1058,15 +1076,19 @@
     div.psig = signature(div.className, div === live, sourceOf(div));
   }
 
-  // Copying from a rendered line must yield what the writer wrote, not what
-  // the view shows, or the asterisks would quietly vanish on the way out.
-  editor.addEventListener('copy', function (e) {
+  /**
+   * The selection as the writer wrote it, not as the view shows it, or the
+   * asterisks and the # and ## would quietly vanish on the way out. A heading
+   * brings its mark when the selection covers its head and runs over more than
+   * one line; words picked out of a single heading are only words.
+   */
+  function selectedSource() {
     var sel = window.getSelection();
-    if (!sel.rangeCount || sel.isCollapsed) return;
+    if (!sel.rangeCount || sel.isCollapsed) return null;
     var r = sel.getRangeAt(0);
     var from = posOf(r.startContainer, r.startOffset);
     var to = posOf(r.endContainer, r.endOffset);
-    if (!from || !to) return;
+    if (!from || !to) return null;
 
     var parts = [];
     for (var d = from.div; d; d = d.nextSibling) {
@@ -1074,11 +1096,29 @@
       var src = sourceOf(d);
       var a = d === from.div ? toSource(src, from.offset) : 0;
       var b = d === to.div ? toSource(src, to.offset) : src.length;
-      parts.push(src.slice(a, b));
+      var marked = from.div !== to.div && a === 0
+        && (d !== to.div || reaches(d, b));
+      parts.push((marked ? markText(d) : '') + src.slice(a, b));
       if (d === to.div) break;
     }
-    e.clipboardData.setData('text/plain', parts.join('\n'));
+    return parts.join('\n');
+  }
+
+  editor.addEventListener('copy', function (e) {
+    var text = selectedSource();
+    if (text === null) return;
+    e.clipboardData.setData('text/plain', text);
     e.preventDefault();
+  });
+
+  editor.addEventListener('cut', function (e) {
+    var text = selectedSource();
+    if (text === null) return;
+    e.clipboardData.setData('text/plain', text);
+    e.preventDefault();
+    willEdit('cut');
+    deleteSelection();
+    markDirty();
   });
 
   /**
