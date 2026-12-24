@@ -59,11 +59,35 @@ final class FountainExporter
      * Which lines are scene headings, counted from 0. Public so FountainTidy
      * takes numbers off exactly the lines this class writes them on.
      *
+     * Text cut with a boneyard comment is not a scene, so the lines are read
+     * with the comments gone, as the parser reads them. A comment that runs
+     * over a line break joins the lines around it; what they make together is
+     * reported as the last of them.
+     *
      * @param list<string> $lines
      * @return list<int>
      */
     public function sceneLines(array $lines): array
     {
+        // Each line break inside a comment leaves a "\0" at the start of the
+        // line after it, which marks that line as carrying on the last one.
+        $text = implode("\n", str_replace("\0", '', $lines));
+        $text = preg_replace_callback(
+            '#/\*.*?\*/#s',
+            static fn (array $m): string => str_repeat("\n\0", substr_count($m[0], "\n")),
+            $text
+        ) ?? $text;
+        $lines = $at = [];
+        foreach (explode("\n", $text) as $i => $line) {
+            if ($line !== '' && $line[0] === "\0") {
+                $lines[count($lines) - 1] .= substr($line, 1);
+                $at[count($at) - 1] = $i;
+            } else {
+                $lines[] = $line;
+                $at[] = $i;
+            }
+        }
+
         // Everything above the first blank line may be a title page, where a
         // "Draft date: ..." key must never read as a scene.
         $inTitlePage = $this->hasTitlePage($lines);
@@ -82,7 +106,7 @@ final class FountainExporter
             $prevBlank = $i === 0 || trim($lines[$i - 1]) === '';
             if (preg_match('/^\.[^.]/', $trimmed)
                 || ($prevBlank && preg_match('/^' . self::SCENE_PREFIXES . '[\. ]/i', $trimmed))) {
-                $found[] = $i;
+                $found[] = $at[$i];
             }
         }
 

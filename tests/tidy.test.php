@@ -106,6 +106,9 @@ foreach ($fixtures as $n => $src) {
 }
 check(str_contains($tidy($fixtures[2])['text'], "\r\n\r\n## one\r\n\r\nNOI:\tHi.\r\n"), 'line endings stay as they came');
 check(!str_contains(str_replace("\r\n", '', $tidy($fixtures[2])['text']), "\n"), 'and no bare line feed is added');
+$mixed = "# A\n\n## x\n\nNOI:\r\n\tHi.\r\nMAI:\tOh.\n";
+check((new ComicTidy())->tidy($mixed, false, false, 4, 5)['text'] === "# A\n\n## x\n\nNOI:\tHi.\r\n\r\nMAI:\tOh.\n", 'in a mixed file every line keeps its own ending');
+check((new ComicTidy())->tidy("# A\n\n## x\r\n")['text'] === "# A\n\n## x\r\n", 'and a tidy mixed file is left alone');
 
 $sample = (string) file_get_contents(__DIR__ . '/../scripts/comic-sample.md');
 $out = $tidy($sample);

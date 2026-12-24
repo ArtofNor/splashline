@@ -49,13 +49,24 @@ final class ComicTidy
         ?int $from = null,
         ?int $to = null
     ): array {
-        $eol = str_contains($text, "\r\n") ? "\r\n" : "\n";
-        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $text));
+        // Every line keeps the ending it came with. A blank line that is added
+        // takes the ending of the line above it.
+        $parts = preg_split('/(\r\n|\r|\n)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+        $lines = $ends = [];
+        foreach ($parts as $i => $part) {
+            if ($i % 2 === 0) {
+                $lines[] = $part;
+            } else {
+                $ends[] = $part;
+            }
+        }
+        $ends[] = '';
         $parser = new ComicParser();
         $from ??= 0;
         $to ??= count($lines) - 1;
 
         $out = [];
+        $outEnds = [];
         $fixed = ['joined' => 0, 'blanks' => 0, 'pages' => 0, 'panels' => 0];
         $started = false; // Seen a page yet? Panels above one stay preamble.
         $inPanel = false;
@@ -110,12 +121,19 @@ final class ComicTidy
 
             if ($opens && ($mine || $i === $to + 1) && $out !== [] && trim($out[count($out) - 1]) !== '') {
                 $out[] = '';
+                $outEnds[] = $outEnds[count($outEnds) - 1];
                 $fixed['blanks']++;
             }
             $out[] = $line;
+            $outEnds[] = $ends[$i];
         }
 
-        return ['text' => implode($eol, $out)] + $fixed;
+        $text = '';
+        foreach ($out as $i => $line) {
+            $text .= $line . $outEnds[$i];
+        }
+
+        return ['text' => $text] + $fixed;
     }
 
     /**
