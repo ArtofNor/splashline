@@ -40,13 +40,18 @@
     "screenplay": false
   },
   {
-    "name": "a screenplay with sections stays undecided",
+    "name": "a screenplay with a section",
     "in": "# Act One\n\nINT. HOUSE - DAY\n\nMARA\nOne.\n\nTOMAS\nTwo.\n",
-    "screenplay": false
+    "screenplay": true
   },
   {
     "name": "prose",
     "in": "It was INT. week.\n\nNOTHING\nhappened.\n",
+    "screenplay": false
+  },
+  {
+    "name": "a screenplay pasted among comic pages",
+    "in": "#\n\n## Mara waits.\n\nMARA:\tHello.\n\nINT. HOUSE - DAY\n\nMARA\nOne.\n\nTOMAS\nTwo.\n",
     "screenplay": false
   },
   {

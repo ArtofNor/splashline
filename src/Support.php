@@ -38,11 +38,12 @@ final class Support
     /**
      * Whether a whole text is plainly a screenplay, whatever its file is
      * called: a scene heading, and more names standing alone over their words
-     * than names with a colon. Mirrors Paste.isScreenplay() in public/paste.js.
+     * than names with a colon. A lone "#" with a name after it may be the
+     * screenplay's own section, so only a comic's marks rule it out. Mirrors Paste.isScreenplay() in public/paste.js.
      */
     public static function isScreenplay(string $content): bool
     {
-        if (preg_match('/^#{1,3}(\s|$)/m', $content) || preg_match('/^\W*(PAGE|PANEL)\b/m', $content)
+        if (preg_match('/^#{2,3}(\s|$)|^#[ \t]*$|^#\s+(INT|EXT|EST|I\/E)[.\s]/m', $content) || preg_match('/^\W*(PAGE|PANEL)\b/m', $content)
             || !preg_match('/^\s*(INT|EXT|EST|INT\.?\/EXT|I\/E)[. ]/m', $content)) {
             return false;
         }

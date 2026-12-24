@@ -496,12 +496,14 @@ var Paste = (function () {
   /**
    * Whether a whole text is plainly a screenplay, whatever its file is called:
    * a scene heading, and more names standing alone over their words than names
-   * with a colon. Anything marked as a comic page or panel is not one. Mirrors
+   * with a colon. Anything marked as a comic page or panel is not one; a lone
+   * "#" with a name after it may be a screenplay's own section. Mirrors
    * Support::isScreenplay(); tests/screenplay-examples.json holds both to the
    * same answers.
    */
   function isScreenplay(text) {
-    if (/^#{1,3}(\s|$)/m.test(text) || /^\W*(PAGE|PANEL)\b/m.test(text)) return false;
+    if (/^#{2,3}(\s|$)|^#[ \t]*$|^#\s+(INT|EXT|EST|I\/E)[.\s]/m.test(text)
+      || /^\W*(PAGE|PANEL)\b/m.test(text)) return false;
     if (!/^\s*(INT|EXT|EST|INT\.?\/EXT|I\/E)[. ]/m.test(text)) return false;
     var alone = (text.match(/^[ \t]*[A-Z][A-Z0-9 .'\u2019\/&#-]{1,38}(\([^)\n]*\))?[ \t]*\r?\n[ \t]*\S/gm) || [])
       .filter(function (l) { return !/^\s*(INT|EXT|EST|I\/E)\b/.test(l); }).length;
