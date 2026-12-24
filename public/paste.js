@@ -69,6 +69,41 @@ var Paste = (function () {
   }
 
   /**
+   * The header a printer repeats above every page, "MY FILM - DRAFT 4/09/25 12."
+   * It says the same words each time with the next page's number after them, a
+   * page's worth of lines apart. FAN 1, FAN 2 and FAN 3 count up too, so one
+   * without a period after its number has to be longer than a name. A line of
+   * capitals with a date and a page number is proof enough on its own; one in
+   * lower case may be somebody speaking, so it has to come round again.
+   */
+  var HEADER = /^(.*\S)\s+(\d{1,4})([.:]?)$/;
+  var DATED = /\b\d{1,4}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/;
+
+  function runningHeaders(lines) {
+    var stems = [];
+    var seen = Object.create(null);
+    var out = Object.create(null);
+    for (var i = 0; i < lines.length; i++) {
+      var m = HEADER.exec(lines[i].trim());
+      if (!m) continue;
+      if (m[3] === '.' && DATED.test(m[1]) && isUpper(m[1])) { out[i] = true; if (stems.indexOf(m[1]) < 0) stems.push(m[1]); continue; }
+      if (m[3] === '' && m[1].split(/\s+/).length < 4) continue;
+      (seen[m[1]] = seen[m[1]] || []).push({ at: i, page: +m[2] });
+    }
+    Object.keys(seen).forEach(function (stem) {
+      var all = seen[stem];
+      if (all.length < (DATED.test(stem) ? 2 : 3)) return;
+      for (var i = 1; i < all.length; i++) {
+        var pages = all[i].page - all[i - 1].page;
+        if (pages < 1 || all[i].at - all[i - 1].at < pages * 15) return;
+      }
+      all.forEach(function (h) { out[h.at] = true; });
+      stems.push(stem);
+    });
+    return { at: out, stems: stems };
+  }
+
+  /**
    * Whether this text came off a printed page rather than out of an editor.
    * The test is deliberately hard to pass: text that is already a script has
    * to come through untouched, because rejoining lines there would destroy
@@ -105,19 +140,24 @@ var Paste = (function () {
     return /^\(.*\)$/.test(t);
   }
 
+  /** Two halves of a broken line. One broken at a hyphen had no space there. */
+  function sew(a, b) {
+    return a + (/[A-Za-z]-$/.test(a) ? '' : ' ') + b;
+  }
+
   /** Join the lines a page width broke, leaving the ones that are their own. */
   function unwrap(block, keep) {
     var out = [];
     var run = [];
     for (var i = 0; i < block.length; i++) {
       if (keep(block[i])) {
-        if (run.length) { out.push(run.join(' ')); run = []; }
+        if (run.length) { out.push(run.reduce(sew)); run = []; }
         out.push(block[i]);
       } else {
         run.push(block[i]);
       }
     }
-    if (run.length) out.push(run.join(' '));
+    if (run.length) out.push(run.reduce(sew));
     return out;
   }
 
@@ -126,9 +166,22 @@ var Paste = (function () {
    * opens a speech, where the cue and its parentheticals stand alone and the
    * lines between them are one speech; anything else is action.
    */
-  function reflow(block) {
+  function reflow(block, speech) {
     if (block.length > 1 && isCharacter(block[0])) {
-      return [block[0]].concat(unwrap(block.slice(1), isParen));
+      var said = block.slice(1);
+      // A song's lines are broken where the writer broke them, so they stay.
+      var song = said.some(function (l, i) {
+        return i > 0 && !isParen(l) && !isParen(said[i - 1]) && !FULL_STOP.test(said[i - 1])
+          && hadRoom(said[i - 1], l, speech);
+      });
+      if (!song) return [block[0]].concat(unwrap(said, isParen));
+      return said.reduce(function (out, l, i) {
+        // Only a full line running on in lower case was broken by the page.
+        if (i > 0 && /^[a-z]/.test(l) && !isParen(said[i - 1]) && !hadRoom(said[i - 1], l, speech)) {
+          out[out.length - 1] = sew(out[out.length - 1], l);
+        } else out.push(l);
+        return out;
+      }, [block[0]]);
     }
     return unwrap(block, standsAlone);
   }
@@ -162,7 +215,52 @@ var Paste = (function () {
   // reads as a cue and cuts the paragraph in half.
   var ENDS_CLEAN = /[.!?:;)\]"'—’”-]$/;
 
-  function restoreBreaks(kept) {
+  // What a finished sentence ends on. Stricter than ENDS_CLEAN: a line left
+  // hanging on a comma or a dash is still going.
+  var FULL_STOP = /[.!?\u2026]["'\u2019\u201d)]*$/;
+
+  /**
+   * How wide a column was set, from the lines that filled it: nearly the widest
+   * of them, so that one misread line can't stretch it. 0 when there are too
+   * few to tell.
+   */
+  function columnOf(widths) {
+    if (widths.length < 12) return 0;
+    widths.sort(function (a, b) { return a - b; });
+    return widths[Math.floor((widths.length - 1) * 0.95)];
+  }
+
+  /**
+   * Whether a line stopped short on purpose: its sentence is over, and the next
+   * word would have fitted after it. A page only breaks a line that is full, so
+   * what comes next is a new paragraph, or the end of the speech.
+   */
+  function stoppedShort(line, next, column) {
+    return hadRoom(line, next, column) && FULL_STOP.test(line);
+  }
+
+  function hadRoom(line, next, column) {
+    return column > 0 && line.length + 1 + next.split(' ')[0].length <= column - 2;
+  }
+
+  /** The dialogue column's width, from the first line of every speech. */
+  function speechColumn(kept) {
+    var spoken = [];
+    for (var n = 1; n < kept.length; n++) {
+      if (isCharacter(kept[n - 1]) && !opensBody(kept[n - 1])
+        && !isCharacter(kept[n]) && !isParen(kept[n])
+        && kept[n].length <= DIALOGUE_COLUMN) spoken.push(kept[n].length);
+    }
+    return columnOf(spoken);
+  }
+
+  function restoreBreaks(kept, speech) {
+    speech = speech || 0;
+    var verse = false; // A speech broken mid-sentence with room to spare is a song.
+    var action = columnOf(kept.map(function (l) { return l.length; })
+      .filter(function (w) { return w > DIALOGUE_COLUMN; }));
+    var widest = speech ? Math.min(speech + 3, DIALOGUE_COLUMN) : DIALOGUE_COLUMN;
+
     var out = [];
     var inDialogue = false;
     for (var i = 0; i < kept.length; i++) {
@@ -173,9 +271,17 @@ var Paste = (function () {
       // A speech ends at a line too wide for its column, or at one that opens
       // in capitals the way action does. A parenthetical belongs to the speech
       // however short it is.
+      // The first line under a cue is its speech, even one that is shouted.
+      var under = inDialogue && !isParen(kept[i - 1]) && !isCharacter(kept[i - 1]);
+      if (cue) verse = false;
+      else if (under && !isParen(t) && t.length <= widest && !FULL_STOP.test(kept[i - 1])
+        && hadRoom(kept[i - 1], t, speech)) verse = true;
       var leaves = inDialogue && !isParen(t)
-        && (t.length > DIALOGUE_COLUMN || CAPS_HEAD.test(t));
-      if ((opens || leaves) && out.length > 0 && out[out.length - 1] !== '') {
+        && (t.length > widest || (under && CAPS_HEAD.test(t) && ENDS_CLEAN.test(kept[i - 1]))
+          || (under && !verse && stoppedShort(kept[i - 1], t, speech)));
+      var turns = i > 0 && !inDialogue && !opensBody(kept[i - 1])
+        && stoppedShort(kept[i - 1], t, action);
+      if ((opens || leaves || turns) && out.length > 0 && out[out.length - 1] !== '') {
         out.push('');
       }
       out.push(t);
@@ -192,7 +298,13 @@ var Paste = (function () {
   }
 
   // The line a printed title page puts between the title and the writers.
-  var CREDIT = /^((written|screenplay|story|teleplay|adapted|created)\s+by|by)$/i;
+  var CREDIT = /^((written|screenplay|story|teleplay|adapted|created)\s+by|by):?$/i;
+  // The same credit with the writer on its line, "by A. N. Author". Every word
+  // of a name has a capital, which "by the river" and "by Mara's car" don't.
+  var CREDITED = /^((?:(?:written|screenplay|story|teleplay|adapted|created)\s+)?by):?\s+(\S.*)$/i;
+  var NAMES = /^[A-Z\u00c0-\u00de]\S*(\s+(&|and|de|da|del|di|la|van|von|der|bin|[A-Z\u00c0-\u00de]\S*))*$/;
+  // What opens an act or a sequence, which is part of the script and not its name.
+  var OPENER = /^(COLD OPEN(ING)?|TEASER|TAG|PROLOGUE|EPILOGUE|MONTAGE|(OVER )?BLACK|BLACK SCREEN|OPENING (CREDITS|TITLES|IMAGE|SEQUENCE)|(ACT|PART|CHAPTER|EPISODE|SEQUENCE|SCENE|REEL) (\d+|[IVX]+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)(\W.*)?)$/;
   // A draft line names a draft or is a date; anything else down there is a way
   // of reaching the writer.
   var DRAFT = /\bdrafts?\b|\brevis(ed|ion)\b|^\w+ \d{1,2},? \d{4}$|^\d{4}-\d{2}-\d{2}$/i;
@@ -206,6 +318,16 @@ var Paste = (function () {
   }
 
   /**
+   * The one title page with no credit on it: a line of capitals with nothing
+   * under it but the first scene, or a draft line. A cue always has words
+   * under it, and a shot or a transition ends in a mark.
+   */
+  function loneTitle(lines) {
+    return lines.length > 0 && isUpper(lines[0]) && !/[.:!?)-]$/.test(lines[0]) && !OPENER.test(lines[0])
+      && lines.slice(1).every(function (l) { return DRAFT.test(l); });
+  }
+
+  /**
    * A printed title page turned into the Fountain keys that produce one.
    *
    * The credit — "Written by", "Screenplay by", a bare "by" — is the hinge:
@@ -214,14 +336,20 @@ var Paste = (function () {
    * that line there is nothing to read the page by, so nothing is claimed and
    * the lines are left as they were found.
    */
-  function titlePage(region) {
+  function titlePage(region, top) {
     var lines = [];
     for (var i = 0; i < region.length; i++) {
-      if (region[i] !== '') lines.push(region[i]);
+      if (region[i] === '') continue;
+      var by = top && lines.length > 0 && !/\.$/.test(lines[lines.length - 1]) && CREDITED.exec(region[i]);
+      if (by && NAMES.test(by[2])) lines.push(by[1], by[2]);
+      else lines.push(region[i]);
     }
     var c = -1;
     for (var j = 0; j < lines.length; j++) {
       if (CREDIT.test(lines[j])) { c = j; break; }
+    }
+    if (c < 1 && top && loneTitle(lines)) {
+      return { title: lines.slice(0, 1), lines: titleKey('Title', lines.slice(0, 1)).concat(titleKey('Draft date', lines.slice(1, 2))) };
     }
     if (c < 0) return null;
 
@@ -263,11 +391,33 @@ var Paste = (function () {
       .replace(/\t/g, '    ');
   }
 
-  function fromPrinted(text) {
+  /**
+   * A script typed in a word processor keeps every line it came with. Only its
+   * title page is turned into keys, since a title is nothing to Fountain
+   * without them.
+   */
+  function titled(text) {
+    var lines = levelSpaces(text).split('\n');
+    var body = 0;
+    while (body < lines.length && !opensBody(lines[body].trim())) body++;
+    var top = lines.slice(0, body).map(function (l) { return l.trim(); });
+    // A page of prose above the first scene isn't a title page.
+    if (body === lines.length || top.filter(Boolean).length > 12) return text;
+    if (/^[A-Za-z][\w ]*:\s/.test(top.filter(Boolean)[0] || '')) return text;
+    var page = titlePage(top, true);
+    return page ? page.lines.join('\n') + '\n\n' + lines.slice(body).join('\n') : text;
+  }
+
+  /** `top` says the paste lands at the very start of a script, where a title can be. */
+  function fromPrinted(text, top) {
     var lines = levelSpaces(text).split('\n');
     // Text that was written rather than printed goes back exactly as it came,
-    // levelling included — the guard promises the paste is untouched.
-    if (!looksPrinted(lines)) return text;
+    // levelling included — the guard promises the paste is untouched. So does
+    // a comic script, whose "#" pages no printer leaves behind.
+    if (/^#{1,3}(\s|$)/m.test(text) || !looksPrinted(lines)) {
+      return top && !/^#{1,3}(\s|$)/m.test(text) ? titled(text) : text;
+    }
+    var headers = runningHeaders(lines);
 
     // Drop the margins and the furniture, and close the gap the furniture
     // leaves so the blocks stay exactly one blank line apart.
@@ -279,6 +429,11 @@ var Paste = (function () {
       // scene heading keeps its slug, and a CONTINUED: that was sharing the
       // line becomes furniture the same as one standing alone.
       var t = lines[i].trim().replace(/\s{3,}\d{1,4}[.:]?$/, '');
+      if (headers.at[i]) continue;
+      // Some extractors lose the number and run the header into the next line.
+      for (var h = 0; h < headers.stems.length; h++) {
+        if (t.indexOf(headers.stems[h] + ' ') === 0) t = t.slice(headers.stems[h].length + 1).trim();
+      }
       if (isFurniture(t)) continue;
       if (t === '' && kept[kept.length - 1] === '') continue;
       kept.push(t);
@@ -290,7 +445,11 @@ var Paste = (function () {
     for (var z = 0; z < kept.length; z++) {
       if (kept[z] === '') blanks++;
     }
-    if (blanks * 8 < kept.length - blanks) kept = restoreBreaks(kept);
+    var speech = 0;
+    if (blanks * 8 < kept.length - blanks) {
+      speech = speechColumn(kept);
+      kept = restoreBreaks(kept, speech);
+    }
 
     // A blank at the head has to survive, because it is the one separating the
     // paste from whatever the caret was sitting under. Losing it lands the
@@ -307,7 +466,7 @@ var Paste = (function () {
     // pasted from the middle of a script, where those lines are dialogue and
     // must still be reshaped. The credit line is what tells them apart, so
     // without one there is no title page and every line is script.
-    var page = titlePage(kept.slice(0, body));
+    var page = titlePage(kept.slice(0, body), top && body < kept.length);
     var head = [];
     if (!page) {
       body = 0;
@@ -326,7 +485,7 @@ var Paste = (function () {
       if (kept[a] === '') continue;
       var b = a;
       while (b < kept.length && kept[b] !== '') b++;
-      blocks.push(reflow(kept.slice(a, b)));
+      blocks.push(reflow(kept.slice(a, b), speech));
       a = b;
     }
     if (head.length) blocks.unshift(head);
@@ -338,12 +497,12 @@ var Paste = (function () {
     for (var k = 0; k < blocks.length; k++) {
       var blk = blocks[k];
       var prev = out[out.length - 1];
-      var m = /^(.*?)\s*\(\s*CONT'?D\s*\)$/i.exec(blk[0]);
+      var m = /^(.*?)\s*\(\s*CONT['\u2019]?D\s*\)$/i.exec(blk[0]);
       if (m && blk.length > 1 && prev && prev.length > 1
         && isCharacter(prev[0]) && prev[0] === m[1].trim()) {
         var tail = prev[prev.length - 1];
         if (isParen(tail) || isParen(blk[1])) prev.push(blk[1]);
-        else prev[prev.length - 1] = tail + ' ' + blk[1];
+        else prev[prev.length - 1] = sew(tail, blk[1]);
         for (var q = 2; q < blk.length; q++) prev.push(blk[q]);
         continue;
       }
@@ -375,6 +534,24 @@ var Paste = (function () {
   function isCue(t) {
     var m = /^([^:\n]{1,40}):/.exec(t);
     return !!m && isUpper(m[1]);
+  }
+
+  /**
+   * Whether a whole text is plainly a screenplay, whatever its file is called:
+   * a scene heading, and more names standing alone over their words than names
+   * with a colon. Anything marked as a comic page or panel is not one; a lone
+   * "#" with a name after it may be a screenplay's own section. Mirrors
+   * Support::isScreenplay(); tests/screenplay-examples.json holds both to the
+   * same answers.
+   */
+  function isScreenplay(text) {
+    if (/^#{2,3}(\s|$)|^#[ \t]*$|^#\s+(INT|EXT|EST|I\/E)[.\s]/m.test(text)
+      || /^\W*(PAGE|PANEL)\b/m.test(text)) return false;
+    if (!/^\s*(INT|EXT|EST|INT\.?\/EXT|I\/E)[. ]/m.test(text)) return false;
+    var alone = (text.match(/^[ \t]*[A-Z][A-Z0-9 .'\u2019\/&#-]{1,38}(\([^)\n]*\))?[ \t]*\r?\n[ \t]*\S/gm) || [])
+      .filter(function (l) { return !/^\s*(INT|EXT|EST|I\/E)\b/.test(l); }).length;
+    var tagged = (text.match(/^[ \t]*[A-Z][A-Z0-9 .'\u2019()-]{0,38}:[ \t]*\S/gm) || []).length;
+    return alone >= 2 && alone > tagged;
   }
 
   var FENCE = /^`{3,}[\w-]*$/;
@@ -493,6 +670,7 @@ var Paste = (function () {
     isUpper: isUpper,
     isCharacter: isCharacter,
     isCue: isCue,
+    isScreenplay: isScreenplay,
     TRANSITION_END: TRANSITION_END,
     fromPrinted: fromPrinted,
     tidyComic: tidyComic,

@@ -210,6 +210,20 @@ var noCredit = fromPrinted(lines(
 check(noCredit.indexOf('SOME UNTITLED THING\nA Sahtu Press Film') === -1,
   'a credit-less title page never collapses into a cue and a speech');
 
+// At the very top of a script a lone title is still a title.
+var scenes = lines('INT. ROOM - DAY', '', 'A door.', '', 'MARA', 'Hello.');
+same(fromPrinted(lines('NIGHT RAIN', '', scenes), true), lines('Title: NIGHT RAIN', '', scenes), 'a lone title becomes one');
+same(fromPrinted(lines('NIGHT RAIN', '', scenes)), lines('NIGHT RAIN', '', scenes), 'but only at the top of a script');
+same(fromPrinted(lines('Night Rain', '', 'by A. N. Author', '', '', scenes), true),
+  lines('Title: Night Rain', 'Credit: by', 'Author: A. N. Author', '', scenes), 'a credit sharing its line with the writer');
+same(fromPrinted(lines('NIGHT RAIN', '', 'Written by:', 'A. N. Author', '', scenes), true),
+  lines('Title: NIGHT RAIN', 'Credit: Written by:', 'Author: A. N. Author', '', scenes), 'a title page out of a word processor');
+[lines('MARA', 'Hello.', '', scenes), lines('OVER BLACK.', '', scenes), lines('CUT TO:', '', scenes), scenes, 'NIGHT RAIN',
+  lines('Title: Rain', '', scenes), lines('Rain falls by Mara.', '', scenes), lines('A long walk home.', '', 'by the river he waits.', '', 'MARA', 'Hello.'),
+  lines('# INT. A - DAY', '', '## x', '', 'MARA:\tHi.')].forEach(function (t) {
+  same(fromPrinted(t, true), t, 'no title is made up for ' + JSON.stringify(t.slice(0, 30)));
+});
+
 // A scene pasted from the middle of a script also sits above the next heading.
 // The credit line is what tells it from a title page, so this must still shape.
 check(fromPrinted(printed).indexOf('You said ten. It is nearly midnight.') > -1,
@@ -309,6 +323,57 @@ check(Paste.restoreBreaks(['Action running on to the end of',
 check(Paste.restoreBreaks(['Action that finished.', 'MARA', 'Hello.'])
   .join('\n').indexOf('finished.\n\nMARA') > -1,
   'a finished line lets the cue below it open a block');
+
+// --- A whole film out of a PDF ------------------------------------------------
+// Enough lines for the columns to be measured, with a header on every page.
+
+var film = [];
+for (var pg = 1; pg <= 4; pg++) {
+  film.push('NIGHT RAIN - SHOOTING DRAFT 4/09/25 ' + pg + '.');
+  for (var sp = 0; sp < 5; sp++) {
+    film.push('MARA', 'I walked the whole way in the rain', 'and nobody was there.',
+      'She takes off her coat and hangs it on the hook by the door.');
+  }
+}
+var shot = fromPrinted(film.concat([
+  'MARA', 'You came!', 'She laughs out loud.',
+  'TOMAS (CONT\u2019D)', 'AGH! Give me that! WHY ARE YOU', 'LATE?',
+  'The rain has soaked through his coat to the floor.',
+  'He drips.',
+  'A cat walks past them both, and then it walks all the way-',
+  'back again.',
+  'NIGHT RAIN - SHOOTING DRAFT 4/09/25 MARA', 'Stay.',
+  'TOMAS', 'Rain on the river', 'Rain on the road', 'Who will be left at the end of the',
+  'day?', 'Only the rain'
+]).join('\n'));
+var has = function (want, msg) { check(shot.indexOf(want) > -1, msg + ': ' + want); };
+check(shot.indexOf('SHOOTING DRAFT') === -1, 'the header goes from every page');
+has('I walked the whole way in the rain and nobody was there.\n\nShe takes', 'a speech is rejoined, and ends');
+has('You came!\n\nShe laughs out loud.', 'short action does not join the speech above it');
+has('(CONT\u2019D)\nAGH! Give me that! WHY ARE YOU LATE?\n\nThe rain', 'a shout stays under its name');
+has('floor.\n\nHe drips.', 'paragraphs of action stay apart');
+has('all the way-back again.', 'a line broken at a hyphen gains no space');
+has('\n\nMARA\nStay.', 'a header run into a name leaves the name');
+has('TOMAS\nRain on the river\nRain on the road\nWho will be left at the end of the day?\nOnly the rain', 'a song keeps its lines');
+
+['TEASER', 'COLD OPEN', 'ACT ONE', 'ACT II - THE HOUSE'].forEach(function (t) {
+  check(fromPrinted(lines(t, '', scenes), true) === lines(t, '', scenes), 'not a title: ' + t);
+});
+['by the river he waits.', "by Mara's car, waiting.", 'By Dawn'].forEach(function (t) {
+  check(fromPrinted(lines('Night falls.', t, '', scenes), true) === lines('Night falls.', t, '', scenes), 'not a credit: ' + t);
+});
+var dated = [];
+for (var d = 1; d < 4; d++) dated.push('INT. HOUSE - DAY', 'Rain runs down the glass of the only window in the room, and it', 'does not stop.',
+  'MARA', 'Meet me there on 12/24/25 at 7.', 'TOMAS (O.S.)', 'I know.', d + '.');
+check(fromPrinted(dated.join('\n'), true).split('Meet me there on 12/24/25 at 7.').length === 4, 'a date in a speech is not a header');
+
+check(fromPrinted('FAN 1\nHi.\n\nFAN 2\nHi.\n\nFAN 3\nHi.\n12.').indexOf('FAN 3') > -1, 'names that count up are not headers');
+var bare = '# INT. A - DAY\n## Mara.\nMARA:\tHi.\n## Tomas.\nTOMAS:\tHi.\n# INT. B - DAY\n## Mara.\nMARA:\tHi.\n12.';
+check(fromPrinted(bare) === bare, 'a comic script is never reshaped as a printed page');
+
+require('./screenplay-examples.json').forEach(function (e) {
+  check(Paste.isScreenplay(e.in) === e.screenplay, 'a screenplay or not: ' + e.name);
+});
 
 // --- Tidying a comic paste ----------------------------------------------------
 

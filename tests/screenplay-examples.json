@@ -1,0 +1,62 @@
+[
+  {
+    "name": "two names over their words",
+    "in": "INT. HOUSE - DAY\n\nRain.\n\nMARA\nYou're late.\n\nTOMAS (O.S.)\nI know.\n",
+    "screenplay": true
+  },
+  {
+    "name": "straight out of a PDF, no blank lines",
+    "in": "EXT. FIELD - DAY\nWind.\nMARA\nRun.\nTOMAS\n(quietly)\nWhere?\n",
+    "screenplay": true
+  },
+  {
+    "name": "under a title page",
+    "in": "Title: Rain\nWriter: A. N. Author\n\nINT. HOUSE - DAY\n\nMARA\nOne.\n\nTOMAS\nTwo.\n",
+    "screenplay": true
+  },
+  {
+    "name": "a curly apostrophe in a cue",
+    "in": "INT. HOUSE - DAY\n\nMARA (CONT’D)\nOne.\n\nTOMAS’ MUM\nTwo.\n",
+    "screenplay": true
+  },
+  {
+    "name": "one heading and action",
+    "in": "INT. GYM - NIGHT\n\nAction.\n",
+    "screenplay": false
+  },
+  {
+    "name": "a comic",
+    "in": "# INT. HOUSE - DAY\n\n## MARA waits.\n\nMARA:\tHello.\n",
+    "screenplay": false
+  },
+  {
+    "name": "a comic that lost its marks",
+    "in": "INT. HOUSE - DAY\n\nMara waits.\n\nMARA:\tHello.\n\nTOMAS:\tHi.\n\nSFX:\tBANG\n",
+    "screenplay": false
+  },
+  {
+    "name": "a comic with its pages spelled out",
+    "in": "PAGE ONE\n\nINT. HOUSE - DAY\n\nPANEL 1\nMara waits.\n\nMARA\nHello.\n\nTOMAS\nHi.\n",
+    "screenplay": false
+  },
+  {
+    "name": "a screenplay with a section",
+    "in": "# Act One\n\nINT. HOUSE - DAY\n\nMARA\nOne.\n\nTOMAS\nTwo.\n",
+    "screenplay": true
+  },
+  {
+    "name": "prose",
+    "in": "It was INT. week.\n\nNOTHING\nhappened.\n",
+    "screenplay": false
+  },
+  {
+    "name": "a screenplay pasted among comic pages",
+    "in": "#\n\n## Mara waits.\n\nMARA:\tHello.\n\nINT. HOUSE - DAY\n\nMARA\nOne.\n\nTOMAS\nTwo.\n",
+    "screenplay": false
+  },
+  {
+    "name": "empty",
+    "in": "",
+    "screenplay": false
+  }
+]
