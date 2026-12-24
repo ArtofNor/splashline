@@ -30,36 +30,12 @@ final class FountainExporter
         $eol = str_contains($text, "\r\n") ? "\r\n" : "\n";
         $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $text));
 
-        // Everything above the first blank line may be a title page, where a
-        // "Draft date: ..." key must never read as a scene.
-        $inTitlePage = $this->hasTitlePage($lines);
-
-        $out = [];
+        $out = $lines;
         $scene = 1;
-        $n = count($lines);
 
-        for ($i = 0; $i < $n; $i++) {
-            $line = rtrim($lines[$i], "\r");
+        foreach ($this->sceneLines($lines) as $i) {
+            $line = $lines[$i];
             $trimmed = trim($line);
-
-            if ($trimmed === '') {
-                $inTitlePage = false;
-                $out[] = $line;
-                continue;
-            }
-            if ($inTitlePage) {
-                $out[] = $line;
-                continue;
-            }
-
-            $prevBlank = $i === 0 || trim($lines[$i - 1]) === '';
-            $isScene = preg_match('/^\.[^.]/', $trimmed)
-                || ($prevBlank && preg_match('/^' . self::SCENE_PREFIXES . '[\. ]/i', $trimmed));
-
-            if (!$isScene) {
-                $out[] = $line;
-                continue;
-            }
 
             // Already numbered: adopt it, so a hand-numbered scene keeps its
             // place and the ones after it count on from there.
@@ -68,16 +44,49 @@ final class FountainExporter
                 if ($own !== null) {
                     $scene = $own;
                 }
-                $out[] = $line;
                 $scene++;
                 continue;
             }
 
-            $out[] = $line . ' #' . $scene . '#';
+            $out[$i] = $line . ' #' . $scene . '#';
             $scene++;
         }
 
         return implode($eol, $out);
+    }
+
+    /**
+     * Which lines are scene headings, counted from 0. Public so FountainTidy
+     * takes numbers off exactly the lines this class writes them on.
+     *
+     * @param list<string> $lines
+     * @return list<int>
+     */
+    public function sceneLines(array $lines): array
+    {
+        // Everything above the first blank line may be a title page, where a
+        // "Draft date: ..." key must never read as a scene.
+        $inTitlePage = $this->hasTitlePage($lines);
+
+        $found = [];
+        foreach ($lines as $i => $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '') {
+                $inTitlePage = false;
+                continue;
+            }
+            if ($inTitlePage) {
+                continue;
+            }
+
+            $prevBlank = $i === 0 || trim($lines[$i - 1]) === '';
+            if (preg_match('/^\.[^.]/', $trimmed)
+                || ($prevBlank && preg_match('/^' . self::SCENE_PREFIXES . '[\. ]/i', $trimmed))) {
+                $found[] = $i;
+            }
+        }
+
+        return $found;
     }
 
     /**
