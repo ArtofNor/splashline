@@ -669,11 +669,14 @@ var Paste = (function () {
   /*
    * Converting. A paste never changes what kind of script it lands in: a
    * screenplay pasted into a comic is written out as pages and panels, and a
-   * comic pasted into a screenplay as scenes. One scene is one page and one
-   * paragraph is one panel, because where a long scene breaks into pages is
-   * the writer's to say. What the other format has no place for is kept as a
-   * [note], except the layout of a comic page, which a screenplay can't hold.
+   * comic pasted into a screenplay as scenes. One scene starts one page and one
+   * paragraph is one panel, broken up into pages an artist could draw: six
+   * panels a page and four speeches a panel at most, for the writer to move
+   * around from there. What the other format has no place for is kept as a
+   * [note], and so is a panel's shape, as the shot it stands for.
    */
+  var MAX_PANELS = 6;
+  var MAX_BALLOONS = 4; // The most ComicRenderer lets by without a warning.
   var SCENE = /^(INT|EXT|EST|INT\.?\/EXT|I\/E)[. ]/i;
   var NUMBER = '(\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)';
   var LABELS = new RegExp('^[#*\\s]*(PAGE|PANEL)S?\\s+' + NUMBER + '\\b', 'im');
@@ -714,6 +717,9 @@ var Paste = (function () {
     return tabbed > 1 || (/^##(\s|$)/m.test(text)
       && (tabbed === 1 || cues.length > 1 || /^#[ \t]*$/m.test(text) || LABELS.test(text)));
   }
+
+  // Words on the screen and named sounds, which a comic letters on a panel.
+  var SCREEN = /^(?:SFX|SUPER|SUPERIMPOSE|SUPERTITLE|CHYRON|CAPTION|SUBTITLE):\s*(\S.*)$/;
 
   /** A comic's [note]. A colon after capitals would make it somebody speaking. */
   function comicNote(t) {
@@ -771,6 +777,10 @@ var Paste = (function () {
     var page = !!at.page;
     var panel = !!at.panel;
     var out = [];
+    var shape = '';  // What a shot note says of the next panel.
+    var asked = [];  // Those notes, kept as they are if no panel follows.
+    var tier = { no: 0, left: 0 };
+    var early = []; // Words on the screen before anything is: the next panel's.
     var held = []; // Notes from between two scenes, which go under the next heading.
     text = text.replace(/\/\*([\s\S]*?)\*\//g, '[[$1]]').replace(/\[\[([\s\S]*?)\]\]/g, function (m, t) {
       t = t.replace(/\s+/g, ' ').trim();
@@ -786,7 +796,41 @@ var Paste = (function () {
       held = [];
       if (needsPanel && !panel) { out.push('##'); panel = true; }
     }
+    function describe(t) {
+      if (tier.left > 0) { shape = 'TIER ' + tier.no + '. ' + shape; tier.left--; }
+      // A spread takes two pages, which the page's own line has to say.
+      if (/SPLASH SPREAD/.test(shape) && /^#(\s|$)/.test(out[out.length - 1])) out[out.length - 1] += ' [SPREAD]';
+      out.push('## ' + shape + t);
+      shape = '';
+      asked = [];
+      panel = true;
+      out = out.concat(early);
+      early = [];
+    }
+    // At the end of a scene. A shot note no panel took is only a note.
+    function close() {
+      settle();
+      if (page) out = out.concat(asked); else held = held.concat(asked);
+      asked = [];
+      shape = '';
+      tier.left = 0;
+    }
+    function settle() {
+      if (!early.length) return;
+      open(true);
+      out = out.concat(early);
+      early = [];
+    }
     function note(t, next) {
+      var said = t.replace(/^\[+|\]+$/g, '').trim();
+      if (said === GUESSED) return;
+      var foot = /^Footnote:\s*(.+)$/.exec(said);
+      if (foot && panel) { out.push('FOOTNOTE:\t' + foot[1]); return; }
+      var shot = /^Shot: (.+)$/.exec(said);
+      var cuts = shot && /^quick cuts, (\d+) shots$/.exec(shot[1]);
+      if (cuts) { tier.no++; tier.left = +cuts[1]; asked.push(comicNote(t)); return; }
+      var shapes = shot ? shot[1].split('; ').map(function (w) { return shapeOf(w); }) : [];
+      if (shapes.length && shapes.every(Boolean)) { shape += shapes.join('. ') + '. '; asked.push(comicNote(t)); return; }
       if (next || !page) held.push(comicNote(t));
       else out.push(comicNote(t));
     }
@@ -818,17 +862,18 @@ var Paste = (function () {
       if ((m = /^#{1,6}\s*(.*)$/.exec(t)) || (m = /^=\s*(.*)$/.exec(t))) {
         if (m[1]) note(m[1], true);
       } else if (/^\.[^.]/.test(t) || (fresh && SCENE.test(t))) {
+        close();
         out.push('# ' + t.replace(/^\.\s*/, '').replace(/\s*#[^#\s][^#]*#$/, ''));
         out = out.concat(held);
         held = [];
         page = true;
         panel = false;
+        tier = { no: 0, left: 0 };
         fresh = true;
         continue;
       } else if ((m = /^>\s*(.*?)\s*<$/.exec(t))) {
         open();
-        out.push('## ' + m[1]);
-        panel = true;
+        describe(m[1]);
       } else if (/^>/.test(t) || (fresh && !next && isUpper(t) && TRANSITION_END.test(t)) || /^FADE IN[.:]?$/.test(t)) {
         note(t.replace(/^>\s*/, ''));
       } else if (/^\[\[[^\]]*\]\]$/.test(t)) {
@@ -836,26 +881,237 @@ var Paste = (function () {
       } else if (fresh && next && isCharacter(t) && !/^[!~]/.test(t)) {
         var said = [];
         while (i + 1 < lines.length && lines[i + 1] !== '') said.push(lines[++i]);
+        settle();
         open(true);
-        out = out.concat(toBeats(t, said));
+        out.push(toBeats(t, said));
+      } else if ((m = SCREEN.exec(t))) {
+        m = [(/^SFX/.test(t) ? 'SFX' : 'CAPTION') + ':\t' + m[1]];
+        while (lines[i + 1] && !SCREEN.test(lines[i + 1]) && !/^[.>#=]|^\[\[/.test(lines[i + 1])) m[0] += ' ' + lines[++i];
+        if (panel) out.push(m); else early.push(m);
       } else {
         var para = [t.replace(/^[!~]\s*/, '')];
         while (lines[i + 1] && !/^[.>#=]|^\[\[/.test(lines[i + 1])) para.push(lines[++i].replace(/^[!~]\s*/, ''));
         open();
         // Bold at the head of a panel is read as its label.
-        out.push('## ' + para.join(' ').replace(/^(\*{2,3})(.+?)\1/, '$2'));
-        panel = true;
+        describe(para.join(' ').replace(/^(\*{2,3})(.+?)\1/, '$2'));
       }
       fresh = false;
     }
+    close();
     if (held.length && !page) out.push('#');
-    return out.concat(held).join('\n\n');
+    return paged(roomy(out.concat(held)), at).join('\n\n');
   }
 
-  // What a panel's first words say about its shape on the page. FLASHBACK and
-  // MONTAGE are part of the story, and WIDE is a shot, so they stay.
+  /** How many go in each of the fewest groups that hold them, as even as can be. */
+  function shares(count, most) {
+    var groups = Math.ceil(count / most);
+    var out = [];
+    for (var g = 0; g < groups; g++) out.push(Math.floor(count / groups) + (g < count % groups ? 1 : 0));
+    return out;
+  }
+
+  /**
+   * A panel with more talk than it can hold, continued in blank panels for the
+   * writer to describe. Each speech is still a list of its beats here, and is
+   * never cut in two: its linked balloons have to share a panel.
+   */
+  function roomy(items) {
+    function balloons(speech) {
+      return speech.filter(function (b) { return !/^\[|^SFX\b/.test(b); }).length;
+    }
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      if (!Array.isArray(items[i])) { out.push(items[i]); continue; }
+      var end = i;
+      while (end < items.length && (Array.isArray(items[end]) || !/^#/.test(items[end]))) end++;
+      var talk = items.slice(i, end);
+      var total = talk.reduce(function (n, t) { return n + (Array.isArray(t) ? balloons(t) : 0); }, 0);
+      var even = shares(total, MAX_BALLOONS)[0];
+      var here = 0;
+      talk.forEach(function (t) {
+        if (!Array.isArray(t)) { out.push(t); return; }
+        var n = balloons(t);
+        if (here > 0 && n > 0 && here + n > even) { out.push('##'); here = 0; }
+        here += n;
+        out = out.concat(t);
+      });
+      i = end - 1;
+    }
+    return out;
+  }
+
+  /** The line of a page that carries on from the one headed `line`. */
+  function continued(line) {
+    var place = line.replace(/^#\s*/, '').replace(/\s*\[SPREAD\]$/i, '');
+    if (place === '' || LABELS.test('# ' + place)) return '#';
+    return '# ' + place.replace(TIME, '') + ' - CONTINUOUS';
+  }
+
+  /** Pages of six panels at most. `at.panels` are on the page the paste lands on already. */
+  function paged(items, at) {
+    var out = [];
+    var line = at.slug || '#';
+    var have = at.panels || 0;
+    // A blank panel the paste is about to fill is not one more.
+    if (at.blank && /^##/.test(items[0])) have--;
+    var i = 0;
+    while (i < items.length) {
+      if (/^#(\s|$)/.test(items[i])) { line = items[i]; have = 0; out.push(items[i++]); }
+      var end = i;
+      while (end < items.length && !/^#(\s|$)/.test(items[end])) end++;
+      var count = items.slice(i, end).filter(function (t) { return /^##(\s|$)/.test(t); }).length;
+      var room = Math.max(0, MAX_PANELS - have);
+      var turns = count <= room ? [count]
+        : have > 0 ? [room].concat(shares(count - room, MAX_PANELS)) : shares(count, MAX_PANELS);
+      var left = turns.shift();
+      for (; i < end; i++) {
+        if (/^##(\s|$)/.test(items[i])) {
+          if (left === 0) { out.push(continued(line)); left = turns.shift(); }
+          left--;
+        }
+        out.push(items[i]);
+      }
+    }
+    return out;
+  }
+
+  // What a panel's first words say about its shape on the page, and the shot
+  // that does the same work on a screen. The first of two shapes with the same
+  // shot is the one it turns back into. FLASHBACK and MONTAGE are part of the
+  // story, and WIDE is a shot already, so they stay in the action.
+  var SHOTS = [
+    ['SPLASH SPREAD', 'very wide, the biggest moment'],
+    ['SPLASH', 'full frame, a big moment'],
+    ['BIG PANEL', 'hold on this'], ['LARGE PANEL', 'hold on this'],
+    ['TALL PANEL', 'tall, tilt up or down'],
+    ['WIDE PANEL', 'wide'],
+    ['LETTERBOX', 'very wide'], ['WIDESCREEN', 'very wide'],
+    ['ACROSS', 'wide, pan across'],
+    ['THIN PANEL', 'a quick glimpse'], ['SLIVER', 'a quick glimpse'],
+    ['INSET', 'insert'],
+    ['REPEAT PANEL', 'same shot again'], ['REPEAT', 'same shot again'], ['STAT', 'same shot again'],
+    ['9-PANEL GRID', 'fast, even cuts'],
+    ['BLEED', 'fills the frame'], ['FULL BLEED', 'fills the frame'],
+    ['BORDERLESS', 'open, no hard edges'],
+    ['BROKEN BORDER', 'breaks out of the frame']
+  ];
+
+  function shotOf(shape) {
+    return SHOTS.filter(function (s) { return s[0] === shape; })[0][1];
+  }
+
+  function shapeOf(shot) {
+    return (SHOTS.filter(function (s) { return s[1] === shot; })[0] || [''])[0];
+  }
+
   var SHAPE = /^(SPLASH SPREAD|BROKEN BORDER|REPEAT PANEL|9-PANEL GRID|(LARGE|BIG|TALL|THIN|WIDE) PANEL|FULL BLEED|BORDERLESS|LETTERBOX|WIDESCREEN|SLIVER|SPLASH|ACROSS|TIER( \d+)?|REPEAT|INSET|BLEED|STAT)\s*(\([^)]*\))?\s*[.,:;]\s*/;
   var TIME = /\s+[-\u2013\u2014]\s+(DAY|NIGHT|DAWN|DUSK|MORNING|EVENING|AFTERNOON|LATER|MOMENTS LATER|SAME|CONTINUOUS)$/i;
+
+  /*
+   * Guessing where a page happens, when its own line doesn't say. The words
+   * below are places a scene is set in, not things that are merely in one. A
+   * place counts when the action puts somebody there ("into the kitchen") or
+   * opens on it ("The village."), and not when they only look at it.
+   */
+  var INDOORS = words('apartment attic bakery bar barn basement bathroom bedroom cabin cafe car castle cathedral cave cell cellar chapel church classroom closet corridor diner dungeon elevator factory garage gym hallway hospital hotel house hut kitchen lab laboratory library lobby mall motel museum office palace pub restaurant room saloon school shed shop spaceship stairwell store studio subway temple tent theater theatre tomb train tunnel van warehouse');
+  var OUTDOORS = words('alley balcony bay beach bridge camp campsite canal cemetery city cliff clearing coast courtyard desert dock docks driveway farm field forest garden graveyard harbor harbour highway hill hillside hilltop island jungle lake market marketplace meadow mountain mountains ocean orchard park path pier playground plaza pond porch ridge river riverbank riverside road rooftop ruins sea shore sidewalk square street streets summit swamp town trail valley village waterfall woods yard');
+  var BEFORE = words('a an the his her their its our my your this that some');
+  var PUTS = words('in inside into at on onto through down up along outside across near by around enter enters entering reach reaches reaching');
+  var LOOKS = words('look looks looking stare stares staring gaze gazes gazing glance glances glancing point points pointing peer peers map photo picture painting drawing');
+  var PLAIN = words('big small old new dark dim bright empty crowded busy quiet silent noisy cold warm hot long narrow wide huge tiny little same whole entire far near other next first last ruined abandoned deserted dusty messy cluttered lonely peaceful beautiful open');
+  var TIMES = [
+    ['NIGHT', /\b(night|nighttime|midnight|moon|moonlight|moonlit|starry|starlight)\b/i],
+    ['DAWN', /\b(dawn|daybreak|sunrise)\b/i],
+    ['DUSK', /\b(dusk|sunset|twilight)\b/i],
+    ['MORNING', /\bmorning\b/i], ['AFTERNOON', /\bafternoon\b/i], ['EVENING', /\bevening\b/i],
+    ['DAY', /\b(daytime|daylight|sunlight|sunlit|sunny|midday|noon)\b/i]
+  ];
+  var GUESSED = 'Scene guessed from the action';
+
+  function words(list) {
+    var out = Object.create(null);
+    list.split(' ').forEach(function (w) { out[w] = true; });
+    return out;
+  }
+
+  /** The place a description is set in: { place, indoors, sure }, or null. */
+  function placeIn(text) {
+    var w = text.match(/[A-Za-z0-9\u00c0-\u024f'\u2019-]+|[.,;:!?\u2014]/g) || [];
+    var low = w.map(function (x) { return x.toLowerCase(); });
+    var stop = function (i) { return i < 0 || /^[.,;:!?\u2014]$/.test(w[i]); };
+    var unsure = null;
+    for (var i = 0; i < w.length; i++) {
+      var kind = low[i];
+      if (!INDOORS[kind] && !OUTDOORS[kind]) continue;
+      // "The forest path" is a path, and a car door is not a car.
+      if (INDOORS[low[i + 1]] || OUTDOORS[low[i + 1]]) continue;
+      if (/^(doors?|windows?|roof|gate|keys?|sign|lamp|light|lights|wall|floor|seat|fight|vendor|owner|elder|elders)$/.test(low[i + 1] || '')) continue;
+      var at = i - 1;
+      while (i - at < 4 && !stop(at) && !BEFORE[low[at]] && !PUTS[low[at]] && low[at] !== 'of') at--;
+      var led = stop(at) || BEFORE[low[at]] || PUTS[low[at]] || low[at] === 'of';
+      var own = led ? w.slice(at + 1, i).filter(function (x) {
+        return !PLAIN[x.toLowerCase()] && !/(ing|ed|ly)$/.test(x);
+      }) : [];
+      if (BEFORE[low[at]]) at--;
+      if (kind === 'room' && !own.length) continue;
+      var opens = led && stop(at) && (at < 0 || w[at] === '.') && (stop(i + 1) || PUTS[low[i + 1]] || low[i + 1] === 'of' || BEFORE[low[i - 1]] || own.length > 0 || at === -1);
+      var looked = low.slice(Math.max(0, at - 3), Math.max(0, at + 1)).some(function (x) { return LOOKS[x]; });
+      var found = {
+        place: own.concat(w[i]).join(' ').toUpperCase(),
+        indoors: /^outside$/.test(low[at] || '') ? false : /^inside$/.test(low[at] || '') ? true : !!INDOORS[kind],
+        sure: !looked && !!(opens || PUTS[low[at]])
+      };
+      if (found.sure) return found;
+      if (!looked) unsure = unsure || found;
+    }
+    return unsure;
+  }
+
+  /**
+   * A scene heading for a page that has none, or ''. The first scene of a
+   * script takes any place its panels name. After that a page is taken to
+   * carry on where the last one was, unless its name or its first panel is
+   * plainly somewhere else.
+   */
+  function guessScene(title, told, was) {
+    var found = null;
+    if (was) told = told.slice(0, 1);
+    if (title) told = [title].concat(told);
+    for (var i = 0; i < told.length && !(found && found.sure); i++) {
+      var here = placeIn(told[i]);
+      if (here && (here.sure || !found)) found = here;
+    }
+    if (!found || (was && !found.sure)) return '';
+    var last = found.place.split(' ').pop();
+    if (was && was.toUpperCase().split(/[^A-Z0-9'\u2019\u00c0-\u024f]+/).indexOf(last) > -1) return '';
+    // "A night market" is a kind of market, not a time of day.
+    var rest = told.join(' ').toUpperCase().split(found.place).join(' ');
+    var time = TIMES.filter(function (t) { return t[1].test(rest); })[0];
+    return (found.indoors ? 'INT. ' : 'EXT. ') + found.place + (time ? ' - ' + time[0] : '');
+  }
+
+  /** A panel line's words, and the shapes that stood in front of them. */
+  function panelOf(body) {
+    var shapes = [];
+    body = body.replace(/^\*\*([^*]+)\*\*:?\s*/, function (all, l) { return LABELS.test(l) ? '' : l + ' '; })
+      .replace(new RegExp('^PANELS?\\s+' + NUMBER + '\\s*([:.]\\s*|$)', 'i'), '');
+    for (var m; (m = SHAPE.exec(body)); body = body.replace(SHAPE, '')) shapes.push(m[1]);
+    return { text: body.trim(), shapes: shapes };
+  }
+
+  /** What the panels of one page show, from the line under its own. */
+  function toldOn(lines, i) {
+    var out = [];
+    var into = false; // Straight under a panel's line, where it goes on.
+    for (; i < lines.length && !/^\s*#(\s|$)/.test(lines[i]); i++) {
+      var t = lines[i].trim();
+      var m = /^##(?:\s+(.*))?$/.exec(t);
+      if (m) { out.push(panelOf((m[1] || '').trim()).text); into = true; }
+      else if (t === '' || /^#|^\[/.test(t) || isCue(t)) into = false;
+      else if (into) out[out.length - 1] += ' ' + t;
+    }
+    return out.filter(Boolean);
+  }
 
   /** Action, forced when its first words would be read as something else. */
   function toAction(t) {
@@ -867,7 +1123,10 @@ var Paste = (function () {
     var top = !at || at.top;
     var out = [];
     var was = '';     // The last scene heading, which a new page may only repeat.
-    var page = false;
+    var named = '';   // And the last page name that was not one.
+    var cuts = null;  // The row of panels being read: { tier, n }.
+    // Panels copied without the line of the page they are on are still panels.
+    var page = !/^\s*#(\s|$)/m.test(text) && /^\s*##(\s|$)/m.test(text);
     var panel = false;
     var beat = null;  // The speech being read: { name, lines }.
     var gap = false;
@@ -884,6 +1143,7 @@ var Paste = (function () {
       var name = e[1];
       var how = e[2];
       var said = m[2].trim();
+      if (/^FOOTNOTE$/i.test(name)) { if (said) add('[[Footnote: ' + said + ']]'); return; }
       if (/^SFX$/i.test(name)) { if (said) add('SFX: ' + said); return; }
       if (/^CAP(TION)?S?$/i.test(name)) {
         // One with nobody's name on it is words on the screen.
@@ -906,8 +1166,15 @@ var Paste = (function () {
       if (small) { lines.push(small[1]); said = small[2]; }
       // A line with no words yet keeps its place.
       lines.push(said || '...');
-      if (linked && beat && beat.name === name) { beat.lines = beat.lines.concat(lines); return; }
-      beat = { name: name, cue: (isCharacter(name) ? '' : '@') + (name || 'UNKNOWN') + mark, lines: lines };
+      // Two balloons in a row from one person are one speech. A panel nobody
+      // described comes between them on the page, but not on a screen.
+      var last = out.filter(Boolean).pop();
+      if (last && last.cue && last.name === name && (linked || last.mark === mark)) {
+        last.lines = last.lines.concat(lines);
+        beat = last;
+        return;
+      }
+      beat = { name: name, mark: mark, cue: (isCharacter(name) ? '' : '@') + (name || 'UNKNOWN') + mark, lines: lines };
       out.push(beat);
     }
 
@@ -922,20 +1189,34 @@ var Paste = (function () {
         page = true;
         panel = false;
         beat = null;
+        cuts = null;
         body = body.replace(/\s*\[SPREAD\]\s*$/i, '').replace(new RegExp('^\\**PAGES?\\s+' + NUMBER + '([-\\u2013]\\w+)?\\b\\**\\s*[-\\u2013\\u2014:.]*\\s*', 'i'), '').replace(/^\(?[\w-]+ PANELS?\)?$/i, '');
         if (SCENE.test(body)) {
           var place = body.replace(TIME, '').toUpperCase();
           var same = place === was.replace(TIME, '').toUpperCase()
             && (/CONTINUOUS$/i.test(body) || body.toUpperCase() === was.toUpperCase());
           if (!same) { add(body); was = body; }
-        } else if (body) add('# ' + body);
+        } else {
+          var told = toldOn(lines, i + 1);
+          var guess = guessScene(body, told, was);
+          if (body && body.replace(TIME, '') !== named) {
+            named = body.replace(TIME, '');
+            if (guess.indexOf('. ' + named.toUpperCase()) < 0) add('# ' + body);
+          }
+          if (guess) { add(guess); add('[[' + GUESSED + ']]'); was = guess; }
+        }
       } else if (m && m[1] === '##' && page) {
         panel = true;
         beat = null;
-        body = body.replace(/^\*\*([^*]+)\*\*:?\s*/, function (all, l) { return LABELS.test(l) ? '' : l + ' '; })
-          .replace(new RegExp('^PANELS?\\s+' + NUMBER + '\\s*([:.]\\s*|$)', 'i'), '');
-        while (SHAPE.test(body)) body = body.replace(SHAPE, '');
-        body = body.trim();
+        var shown = panelOf(body);
+        var row = shown.shapes.filter(function (h) { return /^TIER/.test(h); })[0];
+        if (row && cuts && cuts.tier === row) cuts.n++;
+        else if (row) out.push(cuts = { tier: row, n: 1 });
+        else cuts = null;
+        var shots = shown.shapes.filter(function (h) { return !/^TIER/.test(h); }).map(shotOf)
+          .filter(function (h, n, all) { return all.indexOf(h) === n; });
+        body = shown.text;
+        if (body && shots.length) add('[[Shot: ' + shots.join('; ') + ']]');
         // A panel nobody has described yet has nothing to say here.
         if (body) add(toAction(body));
         else out.push('');
@@ -953,7 +1234,10 @@ var Paste = (function () {
       gap = false;
     }
 
-    var said = out.filter(Boolean).map(function (o) { return o.cue ? o.cue + '\n' + o.lines.join('\n') : o; });
+    // Panels side by side in one row are read fast, one after the other.
+    var said = out.map(function (o) {
+      return !o.tier ? o : o.n > 1 ? '[[Shot: quick cuts, ' + o.n + ' shots]]' : '';
+    }).filter(Boolean).map(function (o) { return o.cue ? o.cue + '\n' + o.lines.join('\n') : o; });
     if (head.length) said.unshift(head.join('\n'));
     return said.join('\n\n');
   }
@@ -978,8 +1262,12 @@ var Paste = (function () {
     if (comic) {
       pasted = unnumbered(fromPrinted(unnumbered(pasted), top));
       if (!fromPlay(pasted)) return null;
+      var pages = above.map(function (l) { return /^\s*#(\s|$)/.test(l); }).lastIndexOf(true);
       var marks = above.map(function (l) { return (/^\s*(#{1,2})(\s|$)/.exec(l) || [])[1]; }).filter(Boolean);
-      pasted = toComic(pasted, { top: top, page: marks.indexOf('#') > -1, panel: marks[marks.length - 1] === '##' && marks.indexOf('#') > -1 });
+      pasted = toComic(pasted, { top: top, page: marks.indexOf('#') > -1, panel: marks[marks.length - 1] === '##' && marks.indexOf('#') > -1,
+        slug: pages < 0 ? '' : above[pages].trim(),
+        panels: pages < 0 ? 0 : above.slice(pages).filter(function (l) { return /^\s*##(\s|$)/.test(l); }).length,
+        blank: /^##\s*$/.test(own) });
     } else {
       if (!fromComic(pasted)) return null;
       // Tidied first, so a name split from its words is back on their line.
