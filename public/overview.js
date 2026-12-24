@@ -13,7 +13,7 @@
   var button = document.getElementById('overview');
   var main = document.querySelector('main');
   if (!button || !main) return;
-  var was = 0; // Where the reader was before the grid opened.
+  var was = null; // The sheet the reader was on before the grid opened, and its height on the screen.
 
   function open() {
     return main.classList.contains('is-grid');
@@ -27,14 +27,22 @@
   /** Coming back out without picking a sheet lands wherever the reader was. */
   function leave() {
     toggle(false);
-    window.scrollTo(0, was);
+    if (!was) { window.scrollTo(0, 0); return; }
+    // By the sheet, not the scroll position: sheets off the screen are only
+    // measured once drawn, so the ones above may have changed height.
+    was.sheet.scrollIntoView();
+    window.scrollBy(0, was.sheet.getBoundingClientRect().top - was.top);
   }
 
   button.addEventListener('click', function () {
     if (open()) { leave(); return; }
     // Going in starts at the top, so the first sheet is under the cursor rather
     // than halfway up the screen.
-    was = window.scrollY;
+    was = null;
+    main.querySelectorAll('.sheet').forEach(function (sheet) {
+      var r = sheet.getBoundingClientRect();
+      if (!was && r.bottom > window.innerHeight / 3) was = { sheet: sheet, top: r.top };
+    });
     toggle(true);
     window.scrollTo(0, 0);
   });

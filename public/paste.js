@@ -679,6 +679,15 @@ var Paste = (function () {
   var LABELS = new RegExp('^[#*\\s]*(PAGE|PANEL)S?\\s+' + NUMBER + '\\b', 'im');
   var CREDIT_KEY = /^(title|credit|authors?|writers?|artist|series|issue|source|draft date|draft|date|contact|copyright|notes|revision)\s*:/i;
 
+  /** A shooting script numbers its scenes in both margins: "12 INT. HOUSE - DAY 12". */
+  function unnumbered(text) {
+    return text.replace(/^[ \t]*(\d{1,4}[A-Z]{0,2})\.?[ \t]+((?:INT|EXT|EST|I\/E)[. \/].*)$/gm, function (all, n, slug) {
+      slug = slug.trim();
+      var end = slug.slice(-n.length - 1);
+      return end === ' ' + n ? slug.slice(0, -n.length).trim() : slug;
+    });
+  }
+
   /** Whether pasted text, which may be a single scene of it, is a screenplay. */
   function fromPlay(text) {
     if (/^#[ \t]*$|^#\s+(INT|EXT|EST|I\/E)[.\s]/im.test(text) || LABELS.test(text)) return false;
@@ -714,7 +723,7 @@ var Paste = (function () {
 
   /** A screenplay's speech as beats. A break in it, like (beat), is a second balloon. */
   function toBeats(cue, said) {
-    var m = /^(.*?)((?:\s*\([^)]*\))*)\s*\^?$/.exec(cue.replace(/^@/, ''));
+    var m = /^(.*?)((?:\s*\([^)]*\))*)\s*\^?$/.exec(cue.replace(/^@/, '').replace(/\*+|^_|_$/g, ''));
     var name = m[1].trim();
     var voice = false;
     var marks = [];
@@ -866,7 +875,7 @@ var Paste = (function () {
     function add(t) { beat = null; out.push(t); }
     function grow(t) {
       if (beat) beat.lines[beat.lines.length - 1] += ' ' + t;
-      else if (out.length && !/^\[\[/.test(out[out.length - 1])) out[out.length - 1] += ' ' + t;
+      else if (out[out.length - 1] && !/^\[\[/.test(out[out.length - 1])) out[out.length - 1] += ' ' + t;
       else add(toAction(t));
     }
     function speak(t) {
@@ -876,7 +885,7 @@ var Paste = (function () {
       var how = e[2];
       var said = m[2].trim();
       if (/^SFX$/i.test(name)) { if (said) add('SFX: ' + said); return; }
-      if (/^CAPTION/i.test(name)) {
+      if (/^CAP(TION)?S?$/i.test(name)) {
         // One with nobody's name on it is words on the screen.
         if (!how || /^(LINKED|CONT)/i.test(how)) { if (said) add('SUPER: ' + said); return; }
         name = how.split(',')[0].trim();
@@ -913,7 +922,7 @@ var Paste = (function () {
         page = true;
         panel = false;
         beat = null;
-        body = body.replace(/\s*\[SPREAD\]\s*$/i, '').replace(new RegExp('^\\**PAGES?\\s+' + NUMBER + '([-\\u2013]\\w+)?\\b\\**\\s*[-\\u2013\\u2014:.]*\\s*', 'i'), '');
+        body = body.replace(/\s*\[SPREAD\]\s*$/i, '').replace(new RegExp('^\\**PAGES?\\s+' + NUMBER + '([-\\u2013]\\w+)?\\b\\**\\s*[-\\u2013\\u2014:.]*\\s*', 'i'), '').replace(/^\(?[\w-]+ PANELS?\)?$/i, '');
         if (SCENE.test(body)) {
           var place = body.replace(TIME, '').toUpperCase();
           var same = place === was.replace(TIME, '').toUpperCase()
@@ -924,7 +933,7 @@ var Paste = (function () {
         panel = true;
         beat = null;
         body = body.replace(/^\*\*([^*]+)\*\*:?\s*/, function (all, l) { return LABELS.test(l) ? '' : l + ' '; })
-          .replace(new RegExp('^PANELS?\\s+' + NUMBER + '\\s*[:.]\\s*'), '');
+          .replace(new RegExp('^PANELS?\\s+' + NUMBER + '\\s*([:.]\\s*|$)', 'i'), '');
         while (SHAPE.test(body)) body = body.replace(SHAPE, '');
         body = body.trim();
         // A panel nobody has described yet has nothing to say here.
@@ -932,7 +941,7 @@ var Paste = (function () {
         else out.push('');
       } else if (m && m[1] === '##') {
         if (body) add(toAction(body));
-      } else if (m || ((panel || !page) && isCue(t) && !CREDIT_KEY.test(t))) {
+      } else if (m || ((panel || !page) && isCue(t) && (page || !CREDIT_KEY.test(t)))) {
         if (body) speak(body);
       } else if (/^\[.*\]$/.test(t)) {
         add('[[' + t.slice(1, -1).trim() + ']]');
@@ -967,13 +976,14 @@ var Paste = (function () {
     var top = above.join('').trim() === '';
 
     if (comic) {
-      pasted = fromPrinted(pasted, top);
+      pasted = unnumbered(fromPrinted(unnumbered(pasted), top));
       if (!fromPlay(pasted)) return null;
       var marks = above.map(function (l) { return (/^\s*(#{1,2})(\s|$)/.exec(l) || [])[1]; }).filter(Boolean);
       pasted = toComic(pasted, { top: top, page: marks.indexOf('#') > -1, panel: marks[marks.length - 1] === '##' && marks.indexOf('#') > -1 });
     } else {
       if (!fromComic(pasted)) return null;
-      pasted = toScreenplay(pasted, { top: top });
+      // Tidied first, so a name split from its words is back on their line.
+      pasted = toScreenplay(tidyComic(pasted).text, { top: top });
     }
 
     // An empty page or panel the caret was on is the paste's to fill.

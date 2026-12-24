@@ -457,6 +457,12 @@ same(whole('NOI:\tHi.\n\nMAI:\tYo.', false), 'NOI\nHi.\n\nMAI\nYo.', 'balloons a
 
 same(Paste.convert('# EXT. ROAD - DAY\n\n## ' + ONE + TWO, 2, 11, 3, 0, true).text.split('\n\n').slice(0, 3).join('|'), '# EXT. ROAD - DAY|# INT. HOUSE - DAY|## Rain falls. It does not stop.', 'a new scene replaces the empty panel it was pasted on');
 
+same(beat('**MARA** (O.S.)\nHi.'), 'MARA (OFF):\tHi.', 'a bold name loses its asterisks');
+same(whole('12 INT. HOUSE - DAY 12\n\nRain.\n\n12A EXT. ROAD 66\n\nDust.\n\n' + TWO, true),
+  '# INT. HOUSE - DAY\n\n## Rain.\n\n# EXT. ROAD 66\n\n## Dust.\n\nMARA:\tHello.\n\nTOMAS:\tHi.', 'scene numbers in the margins go, and a number of its own stays');
+same(whole('# PAGE ONE (FIVE PANELS)\n\n## PANEL 1\nThe door opens.\n\n## Panel 2: Rain.\n\nNOI:\n\tHi there.\n\n**MAI:** Yo.\n\nARTIST:\tHm.\n\nCAP:\tLater.', false),
+  'The door opens.\n\nRain.\n\nNOI\nHi there.\n\nMAI\nYo.\n\nARTIST\nHm.\n\nSUPER: Later.', 'a comic out of a chat window');
+
 [['# Act one\n\n## The house\n\nMara waits.', false], ['# Act one\n\n## The house\n\nTHEME: loss', false], [ONE + TWO, false], ['# INT. A\n\n## x\n\nNOI:\tHi.', true], ['NOI:\tHi.\n\nMAI:\tYo.', true],
   ['One line.\nAnother.', true], ['One line.\nAnother.', false], ['# Act one\n\n' + ONE + TWO, false], ['PAGE ONE\n\nINT. A - DAY\n\nPANEL 1\nx\n\n' + TWO, true]]
   .forEach(function (c) { check(whole(c[0], c[1]) === null, 'left alone: ' + JSON.stringify(c)); });
