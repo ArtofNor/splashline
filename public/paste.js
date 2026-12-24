@@ -778,6 +778,7 @@ var Paste = (function () {
     var panel = !!at.panel;
     var out = [];
     var shape = '';  // What a shot note says of the next panel.
+    var asked = [];  // Those notes, kept as they are if no panel follows.
     var tier = { no: 0, left: 0 };
     var early = []; // Words on the screen before anything is: the next panel's.
     var held = []; // Notes from between two scenes, which go under the next heading.
@@ -801,9 +802,18 @@ var Paste = (function () {
       if (/SPLASH SPREAD/.test(shape) && /^#(\s|$)/.test(out[out.length - 1])) out[out.length - 1] += ' [SPREAD]';
       out.push('## ' + shape + t);
       shape = '';
+      asked = [];
       panel = true;
       out = out.concat(early);
       early = [];
+    }
+    // At the end of a scene. A shot note no panel took is only a note.
+    function close() {
+      settle();
+      if (page) out = out.concat(asked); else held = held.concat(asked);
+      asked = [];
+      shape = '';
+      tier.left = 0;
     }
     function settle() {
       if (!early.length) return;
@@ -818,9 +828,9 @@ var Paste = (function () {
       if (foot && panel) { out.push('FOOTNOTE:\t' + foot[1]); return; }
       var shot = /^Shot: (.+)$/.exec(said);
       var cuts = shot && /^quick cuts, (\d+) shots$/.exec(shot[1]);
-      if (cuts) { tier.no++; tier.left = +cuts[1]; return; }
+      if (cuts) { tier.no++; tier.left = +cuts[1]; asked.push(comicNote(t)); return; }
       var shapes = shot ? shot[1].split('; ').map(function (w) { return shapeOf(w); }) : [];
-      if (shapes.length && shapes.every(Boolean)) { shape = shapes.join('. ') + '. '; return; }
+      if (shapes.length && shapes.every(Boolean)) { shape += shapes.join('. ') + '. '; asked.push(comicNote(t)); return; }
       if (next || !page) held.push(comicNote(t));
       else out.push(comicNote(t));
     }
@@ -852,7 +862,7 @@ var Paste = (function () {
       if ((m = /^#{1,6}\s*(.*)$/.exec(t)) || (m = /^=\s*(.*)$/.exec(t))) {
         if (m[1]) note(m[1], true);
       } else if (/^\.[^.]/.test(t) || (fresh && SCENE.test(t))) {
-        settle();
+        close();
         out.push('# ' + t.replace(/^\.\s*/, '').replace(/\s*#[^#\s][^#]*#$/, ''));
         out = out.concat(held);
         held = [];
@@ -876,6 +886,7 @@ var Paste = (function () {
         out.push(toBeats(t, said));
       } else if ((m = SCREEN.exec(t))) {
         m = [(/^SFX/.test(t) ? 'SFX' : 'CAPTION') + ':\t' + m[1]];
+        while (lines[i + 1] && !SCREEN.test(lines[i + 1]) && !/^[.>#=]|^\[\[/.test(lines[i + 1])) m[0] += ' ' + lines[++i];
         if (panel) out.push(m); else early.push(m);
       } else {
         var para = [t.replace(/^[!~]\s*/, '')];
@@ -886,7 +897,7 @@ var Paste = (function () {
       }
       fresh = false;
     }
-    settle();
+    close();
     if (held.length && !page) out.push('#');
     return paged(roomy(out.concat(held)), at).join('\n\n');
   }
@@ -1059,15 +1070,16 @@ var Paste = (function () {
   /**
    * A scene heading for a page that has none, or ''. The first scene of a
    * script takes any place its panels name. After that a page is taken to
-   * carry on where the last one was, unless its first panel is plainly
-   * somewhere else.
+   * carry on where the last one was, unless its name or its first panel is
+   * plainly somewhere else.
    */
-  function guessScene(told, was) {
+  function guessScene(title, told, was) {
     var found = null;
+    if (was) told = told.slice(0, 1);
+    if (title) told = [title].concat(told);
     for (var i = 0; i < told.length && !(found && found.sure); i++) {
       var here = placeIn(told[i]);
       if (here && (here.sure || !found)) found = here;
-      if (was) break;
     }
     if (!found || (was && !found.sure)) return '';
     var last = found.place.split(' ').pop();
@@ -1186,7 +1198,7 @@ var Paste = (function () {
           if (!same) { add(body); was = body; }
         } else {
           var told = toldOn(lines, i + 1);
-          var guess = guessScene(body ? [body].concat(told) : told, was);
+          var guess = guessScene(body, told, was);
           if (body && body.replace(TIME, '') !== named) {
             named = body.replace(TIME, '');
             if (guess.indexOf('. ' + named.toUpperCase()) < 0) add('# ' + body);

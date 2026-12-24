@@ -521,5 +521,9 @@ same(Paste.toScreenplay('#\n\n## Mai is in the garden.'), 'EXT. GARDEN\n\n[[Scen
 same(Paste.toComic('EXT. GARDEN\n\n[[Scene guessed from the action]]\n\nMai is in the garden.'), '# EXT. GARDEN\n\n## Mai is in the garden.', 'and the note goes on the way back');
 same(Paste.toScreenplay('# The chase\n\n## Mai runs through the alley.'), '# The chase\n\nEXT. ALLEY\n\n[[Scene guessed from the action]]\n\nMai runs through the alley.', 'a page with a name keeps it');
 
+same(Paste.toComic('INT. A\n\nRain.\n\n[[Shot: insert]]\n\nEXT. B\n\nWind.\n\n[[Shot: wide]]'), '# INT. A\n\n## Rain.\n\n[Shot: insert]\n\n# EXT. B\n\n## Wind.\n\n[Shot: wide]', 'a shot note with no panel after it stays a note');
+same(Paste.toComic('INT. A\n\nRain.\n\nSUPER: one\ntwo'), '# INT. A\n\n## Rain.\n\nCAPTION:\tone two', 'a caption keeps its second line');
+same(Paste.toScreenplay('# EXT. ROAD\n\n## Mai walks.\n\n# The chase\n\n## Mai runs into the kitchen.\n\n## She looks into the alley.'), 'EXT. ROAD\n\nMai walks.\n\n# The chase\n\nINT. KITCHEN\n\n[[Scene guessed from the action]]\n\nMai runs into the kitchen.\n\nShe looks into the alley.', 'a named page can be somewhere new');
+
 process.stdout.write('\n#counts ' + pass + ' ' + fail + '\n');
 process.exit(fail === 0 ? 0 : 1);
