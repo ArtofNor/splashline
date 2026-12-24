@@ -510,6 +510,12 @@
   // Return {div, offset} for the current caret, where offset is a character
   // index within the containing line div.
   function posOf(node, offset) {
+    // Selecting everything can be said of the editor itself, by its lines.
+    if (node === editor && editor.lastChild) {
+      var ends = offset >= editor.childNodes.length;
+      node = ends ? editor.lastChild : editor.childNodes[offset];
+      offset = ends ? node.childNodes.length : 0;
+    }
     var div = node;
     if (div.nodeType !== 1) div = div.parentNode;
     while (div && div.parentNode !== editor) div = div.parentNode;
