@@ -1153,7 +1153,7 @@
     if (!Paste.isScreenplay(old)) return false;
     var lines = old.split('\n');
     var end = lines.length - 1 - landed.to;
-    var clean = Paste.fromPrinted(lines.slice(landed.from, landed.to + 1).join('\n')).split('\n');
+    var clean = Paste.fromPrinted(lines.slice(landed.from, landed.to + 1).join('\n'), landed.from === 0 && landed.before === 0).split('\n');
     var text = lines.slice(0, landed.from).concat(clean, lines.slice(landed.to + 1)).join('\n');
     var at = text.split('\n').length - 1 - end;
     step('tidy', function () {
@@ -1163,13 +1163,23 @@
     return true;
   }
 
+  /** Whether a paste now would land at the very start of the script. */
+  function atTop() {
+    var sel = window.getSelection();
+    if (!sel.rangeCount) return false;
+    var ahead = document.createRange();
+    ahead.setStart(editor, 0);
+    ahead.setEnd(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
+    return ahead.toString() === '' && ahead.cloneContents().querySelectorAll('div').length < 2;
+  }
+
   editor.addEventListener('paste', function (e) {
     e.preventDefault();
     var text = (e.clipboardData || window.clipboardData).getData('text');
     willEdit('paste');
     // Comic scripts are left alone: their pages are numbered "#", which the
     // furniture rules would read as a printer's page number and delete.
-    var landed = insertMultiline(comicMode ? text : Paste.fromPrinted(text));
+    var landed = insertMultiline(comicMode ? text : Paste.fromPrinted(text, atTop()));
     markDirty();
     var play = comicMode && landed && pastedScreenplay(landed);
     if (play || (comicMode && landed && tidyPaste(landed))) {

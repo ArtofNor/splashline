@@ -297,7 +297,9 @@ var Paste = (function () {
   }
 
   // The line a printed title page puts between the title and the writers.
-  var CREDIT = /^((written|screenplay|story|teleplay|adapted|created)\s+by|by)$/i;
+  var CREDIT = /^((written|screenplay|story|teleplay|adapted|created)\s+by|by):?$/i;
+  // The same credit with the writer on its line, "by A. N. Author".
+  var CREDITED = /^((?:(?:written|screenplay|story|teleplay|adapted|created)\s+)?by):?\s+([A-Z\u00c0-\u024f].*)$/i;
   // A draft line names a draft or is a date; anything else down there is a way
   // of reaching the writer.
   var DRAFT = /\bdrafts?\b|\brevis(ed|ion)\b|^\w+ \d{1,2},? \d{4}$|^\d{4}-\d{2}-\d{2}$/i;
@@ -311,6 +313,16 @@ var Paste = (function () {
   }
 
   /**
+   * The one title page with no credit on it: a line of capitals with nothing
+   * under it but the first scene, or a draft line. A cue always has words
+   * under it, and a shot or a transition ends in a mark.
+   */
+  function loneTitle(lines) {
+    return lines.length > 0 && isUpper(lines[0]) && !/[.:!?)-]$/.test(lines[0])
+      && lines.slice(1).every(function (l) { return DRAFT.test(l); });
+  }
+
+  /**
    * A printed title page turned into the Fountain keys that produce one.
    *
    * The credit — "Written by", "Screenplay by", a bare "by" — is the hinge:
@@ -319,14 +331,20 @@ var Paste = (function () {
    * that line there is nothing to read the page by, so nothing is claimed and
    * the lines are left as they were found.
    */
-  function titlePage(region) {
+  function titlePage(region, top) {
     var lines = [];
     for (var i = 0; i < region.length; i++) {
-      if (region[i] !== '') lines.push(region[i]);
+      if (region[i] === '') continue;
+      var by = i > 0 && lines.length > 0 && CREDITED.exec(region[i]);
+      if (by) lines.push(by[1], by[2]);
+      else lines.push(region[i]);
     }
     var c = -1;
     for (var j = 0; j < lines.length; j++) {
       if (CREDIT.test(lines[j])) { c = j; break; }
+    }
+    if (c < 1 && top && loneTitle(lines)) {
+      return { title: lines.slice(0, 1), lines: titleKey('Title', lines.slice(0, 1)).concat(titleKey('Draft date', lines.slice(1, 2))) };
     }
     if (c < 0) return null;
 
@@ -368,12 +386,32 @@ var Paste = (function () {
       .replace(/\t/g, '    ');
   }
 
-  function fromPrinted(text) {
+  /**
+   * A script typed in a word processor keeps every line it came with. Only its
+   * title page is turned into keys, since a title is nothing to Fountain
+   * without them.
+   */
+  function titled(text) {
+    var lines = levelSpaces(text).split('\n');
+    var body = 0;
+    while (body < lines.length && !opensBody(lines[body].trim())) body++;
+    var top = lines.slice(0, body).map(function (l) { return l.trim(); });
+    // A page of prose above the first scene isn't a title page.
+    if (body === lines.length || top.filter(Boolean).length > 12) return text;
+    if (/^[A-Za-z][\w ]*:\s/.test(top.filter(Boolean)[0] || '')) return text;
+    var page = titlePage(top, true);
+    return page ? page.lines.join('\n') + '\n\n' + lines.slice(body).join('\n') : text;
+  }
+
+  /** `top` says the paste lands at the very start of a script, where a title can be. */
+  function fromPrinted(text, top) {
     var lines = levelSpaces(text).split('\n');
     // Text that was written rather than printed goes back exactly as it came,
     // levelling included — the guard promises the paste is untouched. So does
     // a comic script, whose "#" pages no printer leaves behind.
-    if (/^#{1,3}(\s|$)/m.test(text) || !looksPrinted(lines)) return text;
+    if (/^#{1,3}(\s|$)/m.test(text) || !looksPrinted(lines)) {
+      return top && !/^#{1,3}(\s|$)/m.test(text) ? titled(text) : text;
+    }
     var headers = runningHeaders(lines);
 
     // Drop the margins and the furniture, and close the gap the furniture
@@ -423,7 +461,7 @@ var Paste = (function () {
     // pasted from the middle of a script, where those lines are dialogue and
     // must still be reshaped. The credit line is what tells them apart, so
     // without one there is no title page and every line is script.
-    var page = titlePage(kept.slice(0, body));
+    var page = titlePage(kept.slice(0, body), top && body < kept.length);
     var head = [];
     if (!page) {
       body = 0;

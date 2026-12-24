@@ -210,6 +210,20 @@ var noCredit = fromPrinted(lines(
 check(noCredit.indexOf('SOME UNTITLED THING\nA Sahtu Press Film') === -1,
   'a credit-less title page never collapses into a cue and a speech');
 
+// At the very top of a script a lone title is still a title.
+var scenes = lines('INT. ROOM - DAY', '', 'A door.', '', 'MARA', 'Hello.');
+same(fromPrinted(lines('NIGHT RAIN', '', scenes), true), lines('Title: NIGHT RAIN', '', scenes), 'a lone title becomes one');
+same(fromPrinted(lines('NIGHT RAIN', '', scenes)), lines('NIGHT RAIN', '', scenes), 'but only at the top of a script');
+same(fromPrinted(lines('Night Rain', '', 'by A. N. Author', '', '', scenes), true),
+  lines('Title: Night Rain', 'Credit: by', 'Author: A. N. Author', '', scenes), 'a credit sharing its line with the writer');
+same(fromPrinted(lines('NIGHT RAIN', '', 'Written by:', 'A. N. Author', '', scenes), true),
+  lines('Title: NIGHT RAIN', 'Credit: Written by:', 'Author: A. N. Author', '', scenes), 'a title page out of a word processor');
+[lines('MARA', 'Hello.', '', scenes), lines('OVER BLACK.', '', scenes), lines('CUT TO:', '', scenes), scenes, 'NIGHT RAIN',
+  lines('Title: Rain', '', scenes), lines('Rain falls by Mara.', '', scenes), lines('A long walk home.', '', 'by the river he waits.', '', 'MARA', 'Hello.'),
+  lines('# INT. A - DAY', '', '## x', '', 'MARA:\tHi.')].forEach(function (t) {
+  same(fromPrinted(t, true), t, 'no title is made up for ' + JSON.stringify(t.slice(0, 30)));
+});
+
 // A scene pasted from the middle of a script also sits above the next heading.
 // The credit line is what tells it from a title page, so this must still shape.
 check(fromPrinted(printed).indexOf('You said ten. It is nearly midnight.') > -1,
