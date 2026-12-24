@@ -23,23 +23,23 @@ final class FountainTidy
      */
     public function tidy(string $text, ?int $from = null, ?int $to = null): array
     {
-        $eol = str_contains($text, "\r\n") ? "\r\n" : "\n";
-        $lines = $this->lines($text);
+        // Even entries are lines and odd ones the line endings between them,
+        // so every ending goes back as it came.
+        $parts = preg_split('/(\r\n|\r|\n)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
         $scenes = 0;
 
-        foreach ((new FountainExporter())->sceneLines($lines) as $i) {
+        foreach ((new FountainExporter())->sceneLines($this->lines($text)) as $i) {
             if ($i < ($from ?? 0) || $i > ($to ?? $i)) {
                 continue;
             }
-            $bare = (string) preg_replace(self::NUMBER, '', $lines[$i], 1, $hit);
+            $bare = (string) preg_replace(self::NUMBER, '', $parts[2 * $i], 1, $hit);
             if ($hit && trim($bare, " \t.") !== '') {
-                $lines[$i] = $bare;
+                $parts[2 * $i] = $bare;
                 $scenes++;
             }
         }
 
-        // Untouched text goes back as it came, mixed line endings included.
-        return ['text' => $scenes > 0 ? implode($eol, $lines) : $text, 'scenes' => $scenes];
+        return ['text' => implode('', $parts), 'scenes' => $scenes];
     }
 
     /**

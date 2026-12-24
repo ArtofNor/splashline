@@ -44,3 +44,19 @@ check($tidy($two, 3, 4)['text'] === "INT. A - DAY #1#\n\nHi.\n\nINT. B - DAY\n",
 check($labels($src) === ['scenes' => 3, 'numbered' => 0], 'scenes with no numbers');
 check($labels("INT. A - DAY #12A#\n\nINT. B - DAY\n") === ['scenes' => 2, 'numbered' => 1], 'a revision number counts as numbered');
 check($labels('') === ['scenes' => 0, 'numbered' => 0], 'an empty script');
+
+// --- Scenes cut with a comment ------------------------------------------------
+$cut = "/*\n\nINT. CUT - DAY #4#\n\n*/\n\nINT. A - DAY\n\nHi.\n";
+check($labels($cut) === ['scenes' => 1, 'numbered' => 0], 'a scene inside a comment is not a scene');
+check(str_contains($number($cut), 'INT. A - DAY #1#') && str_contains($number($cut), 'INT. CUT - DAY #4#'), 'and takes no number from the ones that print');
+check($tidy($number($cut))['text'] === $cut, 'a script with a cut scene survives the round trip');
+$bare = "INT. A - DAY /* was\nnight */\n\nHi.\n\n/* x */ INT. B - DAY\n\n/* never closed\n\nINT. C - DAY\n";
+check($tidy($number($bare)) === ['text' => $bare, 'scenes' => 3], 'comments on a heading, over a line break, and never closed');
+foreach ([$cut, $bare, $src] as $text) {
+    $printed = array_filter((new Scriptwriter\FountainParser())->parse($number($text))['tokens'], fn ($t) => $t['type'] === 'scene_heading');
+    check(array_column($printed, 'number') === array_map('strval', range(1, count($printed))), 'the scenes that print are numbered 1, 2, 3');
+}
+
+// --- Line endings -------------------------------------------------------------
+$mixed = "INT. A - DAY\n\nHi.\n\nINT. B - DAY #2#\r\n\r\nOh.\n";
+check($tidy($mixed, 4, 6)['text'] === "INT. A - DAY\n\nHi.\n\nINT. B - DAY\r\n\r\nOh.\n", 'every line keeps its own ending');
