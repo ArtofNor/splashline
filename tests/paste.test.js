@@ -451,7 +451,7 @@ same(mid.text, '# EXT. ROAD - DAY\n\n## Dust.\n\n## \n\nMARA:\tHello.\n\nTOMAS:\
 same(mid.text.split('\n')[mid.last], 'TOMAS:\tHi.', 'the caret goes to the end of it');
 
 same(whole('Title: Rain\nWriter: A\n\n# PAGE 1: EXT. MARKET - NIGHT [SPREAD]\n\n## **PANEL 1:** SPLASH. INSET (TOP, LEFT). Stalls.\n\nCAPTION (NOI):\tOnce.\n\nCAPTION:\tLater.\n\nSFX:\tKRAK\n\n[a note]\n\n# EXT. MARKET - CONTINUOUS\n\n## She runs.\nFast.\n\nNOI (OFF, WHISPER):\tHey!\n\nNOI (LINKED):\tYou!\n\nNOI (THOUGHT):\t(small) Ha.\n\n#\n\n##\n\n## INT. on the sign.\n\n### Mai:\tYes.\n', false),
-  'Title: Rain\nAuthor: A\n\nEXT. MARKET - NIGHT\n\nStalls.\n\nNOI (V.O.)\nOnce.\n\nSUPER: Later.\n\nSFX: KRAK\n\n[[a note]]\n\nShe runs. Fast.\n\nNOI (O.S.)\n(whisper)\nHey!\nYou!\n\nNOI (V.O.)\n(small)\nHa.\n\n!INT. on the sign.\n\n@Mai\nYes.',
+  'Title: Rain\nAuthor: A\n\nEXT. MARKET - NIGHT\n\n[[Shot: full frame, a big moment; insert]]\n\nStalls.\n\nNOI (V.O.)\nOnce.\n\nSUPER: Later.\n\nSFX: KRAK\n\n[[a note]]\n\nShe runs. Fast.\n\nNOI (O.S.)\n(whisper)\nHey!\nYou!\n\nNOI (V.O.)\n(small)\nHa.\n\n!INT. on the sign.\n\n@Mai\nYes.',
   'a comic as a screenplay');
 same(whole('NOI:\tHi.\n\nMAI:\tYo.', false), 'NOI\nHi.\n\nMAI\nYo.', 'balloons alone');
 
@@ -466,6 +466,60 @@ same(whole('# PAGE ONE (FIVE PANELS)\n\n## PANEL 1\nThe door opens.\n\n## Panel 
 [['# Act one\n\n## The house\n\nMara waits.', false], ['# Act one\n\n## The house\n\nTHEME: loss', false], [ONE + TWO, false], ['# INT. A\n\n## x\n\nNOI:\tHi.', true], ['NOI:\tHi.\n\nMAI:\tYo.', true],
   ['One line.\nAnother.', true], ['One line.\nAnother.', false], ['# Act one\n\n' + ONE + TWO, false], ['PAGE ONE\n\nINT. A - DAY\n\nPANEL 1\nx\n\n' + TWO, true]]
   .forEach(function (c) { check(whole(c[0], c[1]) === null, 'left alone: ' + JSON.stringify(c)); });
+
+// --- Pages an artist can draw ------------------------------------------------
+
+function actions(n) { var a = []; for (var i = 1; i <= n; i++) a.push('Thing ' + i + ' happens.'); return a.join('\n\n'); }
+function panels(comic) {
+  return ('\n' + comic).split(/\n#(?=\s|$)/).slice(1).map(function (p) { return (p.match(/^##(\s|$)/gm) || []).length; }).join(' ');
+}
+[[6, '6'], [7, '4 3'], [12, '6 6'], [13, '5 4 4']].forEach(function (c) {
+  same(panels(whole('INT. HOUSE - DAY\n\n' + actions(c[0]), true)), c[1], c[0] + ' panels, six a page at most');
+});
+same(whole('INT. HOUSE - DAY\n\n' + actions(7), true).match(/^# .*/gm).join('|'), '# INT. HOUSE - DAY|# INT. HOUSE - CONTINUOUS', 'the next page is the same scene');
+same(Paste.convert('# EXT. ROAD - DAY\n\n## a\n\n## b\n\n## c\n\n## d\n\n## ' + actions(4) + '\n\n' + TWO, 10, 22, 3, 0, true).text.match(/^#.*/gm).join('|'),
+  '# EXT. ROAD - DAY|## a|## b|## c|## d|## Thing 1 happens.|## Thing 2 happens.|# EXT. ROAD - CONTINUOUS|## Thing 3 happens.|## Thing 4 happens.', 'the panels already on the page count');
+
+function talk(n) { var a = []; for (var i = 0; i < n; i++) a.push((i % 2 ? 'MARA' : 'TOMAS') + '\nLine ' + i + '.'); return a.join('\n\n'); }
+function balloons(comic) { return comic.split(/^##(?=\s|$)/m).slice(1).map(function (p) { return (p.match(/:\t/g) || []).length; }).join(' '); }
+[[4, '4'], [5, '3 2'], [9, '3 3 3']].forEach(function (c) {
+  same(balloons(whole('INT. HOUSE - DAY\n\nRain.\n\n' + talk(c[0]), true)), c[1], c[0] + ' speeches, four a panel at most');
+});
+same(balloons(whole('INT. HOUSE - DAY\n\nRain.\n\n' + talk(3) + '\n\nMARA\nA.\n(beat)\nB.', true)), '3 2', 'linked balloons share a panel');
+same(whole('INT. HOUSE - DAY\n\nSUPER: 1975\n\nRain.\n\nSFX: BOOM\n\n' + TWO, true),
+  '# INT. HOUSE - DAY\n\n## Rain.\n\nCAPTION:\t1975\n\nSFX:\tBOOM\n\nMARA:\tHello.\n\nTOMAS:\tHi.', 'words on the screen and sounds go on a panel');
+
+// --- Shots -------------------------------------------------------------------
+
+var SHAPED = '# EXT. MARKET - NIGHT\n\n## SPLASH. Stalls.\n\n## TIER 1. BORDERLESS. Noi runs.\n\n## TIER 1. A guard.\n\nNOI:\tHi.\n\nFOOTNOTE:\t*Hello\n\n# EXT. CANAL - NIGHT [SPREAD]\n\n## SPLASH SPREAD. She leaps.';
+var shots = whole(SHAPED, false);
+same(shots, 'EXT. MARKET - NIGHT\n\n[[Shot: full frame, a big moment]]\n\nStalls.\n\n[[Shot: quick cuts, 2 shots]]\n\n[[Shot: open, no hard edges]]\n\nNoi runs.\n\nA guard.\n\nNOI\nHi.\n\n[[Footnote: *Hello]]\n\nEXT. CANAL - NIGHT\n\n[[Shot: very wide, the biggest moment]]\n\nShe leaps.', 'a panel shape is a shot note');
+same(Paste.toComic(shots), SHAPED, 'and turns back into the shape');
+['TALL PANEL', 'BIG PANEL', 'THIN PANEL', 'WIDE PANEL', 'INSET', 'LETTERBOX', 'ACROSS', 'REPEAT PANEL', '9-PANEL GRID', 'BLEED', 'BROKEN BORDER'].forEach(function (k) {
+  same(Paste.toComic(Paste.toScreenplay('# INT. A\n\n## ' + k + '. Rain.')), '# INT. A\n\n## ' + k + '. Rain.', k + ' there and back');
+});
+same(Paste.toComic('INT. A\n\n[[Shot: from the roof]]\n\nRain.'), '# INT. A\n\n[Shot: from the roof]\n\n## Rain.', 'a shot note of the writer\u2019s own stays a note');
+same(Paste.toScreenplay('# INT. A\n\n## TIER. Rain.\n\n## Wind.'), 'INT. A\n\nRain.\n\nWind.', 'one panel is not a row');
+same(Paste.toScreenplay('# INT. A\n\n## Rain.\n\nNOI:\tHurry!\n\nNOI:\tHurry!\n\n##\n\nNOI:\tNow!'), 'INT. A\n\nRain.\n\nNOI\nHurry!\nHurry!\nNow!', 'one person going on is one speech');
+
+// --- Guessing the scene ------------------------------------------------------
+
+function headings(pages) {
+  return Paste.toScreenplay(pages.map(function (p) { return '#\n\n## ' + p; }).join('\n\n')).split('\n\n')
+    .filter(function (l) { return /^(INT|EXT)\. /.test(l); }).join(' | ');
+}
+[[['The sisters run down the forest path at night.'], 'EXT. FOREST PATH - NIGHT', 'a place somebody is in'],
+  [['The village. Dark spirits swarm the houses.'], 'EXT. VILLAGE', 'a place the panel opens on'],
+  [['A crowded night market under lanterns.'], 'EXT. NIGHT MARKET', 'a night market is not a time'],
+  [['Noi waits.\n\n## She sits in a cluttered kitchen. Sunrise.'], 'INT. KITCHEN - DAWN', 'from a later panel'],
+  [['Noi waits outside the house.'], 'EXT. HOUSE', 'outside is outside'],
+  [['Noi stands in the kitchen.', 'She looks back at the village.', 'Noi grins.'], 'INT. KITCHEN', 'looking at a place is not being there'],
+  [['Noi stands in the kitchen.', 'In the kitchen, Mai stirs a pot.', 'Mai steps into the alley.'], 'INT. KITCHEN | EXT. ALLEY', 'only a new place is a new scene'],
+  [['Noi opens a car door.', 'Close on her eyes.'], '', 'nothing to go on']
+].forEach(function (c) { same(headings(c[0]), c[1], c[2]); });
+same(Paste.toScreenplay('#\n\n## Mai is in the garden.'), 'EXT. GARDEN\n\n[[Scene guessed from the action]]\n\nMai is in the garden.', 'a guess says it is one');
+same(Paste.toComic('EXT. GARDEN\n\n[[Scene guessed from the action]]\n\nMai is in the garden.'), '# EXT. GARDEN\n\n## Mai is in the garden.', 'and the note goes on the way back');
+same(Paste.toScreenplay('# The chase\n\n## Mai runs through the alley.'), '# The chase\n\nEXT. ALLEY\n\n[[Scene guessed from the action]]\n\nMai runs through the alley.', 'a page with a name keeps it');
 
 process.stdout.write('\n#counts ' + pass + ' ' + fail + '\n');
 process.exit(fail === 0 ? 0 : 1);
