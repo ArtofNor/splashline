@@ -310,6 +310,46 @@ check(Paste.restoreBreaks(['Action that finished.', 'MARA', 'Hello.'])
   .join('\n').indexOf('finished.\n\nMARA') > -1,
   'a finished line lets the cue below it open a block');
 
+// --- A whole film out of a PDF ------------------------------------------------
+// Enough lines for the columns to be measured, with a header on every page.
+
+var film = [];
+for (var pg = 1; pg <= 4; pg++) {
+  film.push('NIGHT RAIN - SHOOTING DRAFT 4/09/25 ' + pg + '.');
+  for (var sp = 0; sp < 5; sp++) {
+    film.push('MARA', 'I walked the whole way in the rain', 'and nobody was there.',
+      'She takes off her coat and hangs it on the hook by the door.');
+  }
+}
+var shot = fromPrinted(film.concat([
+  'MARA', 'You came!', 'She laughs out loud.',
+  'TOMAS (CONT\u2019D)', 'AGH! Give me that! WHY ARE YOU', 'LATE?',
+  'The rain has soaked through his coat to the floor.',
+  'He drips.',
+  'A cat walks past them both, and then it walks all the way-',
+  'back again.',
+  'NIGHT RAIN - SHOOTING DRAFT 4/09/25 MARA', 'Stay.',
+  'TOMAS', 'Rain on the river', 'Rain on the road', 'Who will be left at the end of the',
+  'day?', 'Only the rain'
+]).join('\n'));
+var has = function (want, msg) { check(shot.indexOf(want) > -1, msg + ': ' + want); };
+check(shot.indexOf('SHOOTING DRAFT') === -1, 'the header goes from every page');
+has('I walked the whole way in the rain and nobody was there.\n\nShe takes', 'a speech is rejoined, and ends');
+has('You came!\n\nShe laughs out loud.', 'short action does not join the speech above it');
+has('(CONT\u2019D)\nAGH! Give me that! WHY ARE YOU LATE?\n\nThe rain', 'a shout stays under its name');
+has('floor.\n\nHe drips.', 'paragraphs of action stay apart');
+has('all the way-back again.', 'a line broken at a hyphen gains no space');
+has('\n\nMARA\nStay.', 'a header run into a name leaves the name');
+has('TOMAS\nRain on the river\nRain on the road\nWho will be left at the end of the day?\nOnly the rain', 'a song keeps its lines');
+
+check(fromPrinted('FAN 1\nHi.\n\nFAN 2\nHi.\n\nFAN 3\nHi.\n12.').indexOf('FAN 3') > -1, 'names that count up are not headers');
+var bare = '# INT. A - DAY\n## Mara.\nMARA:\tHi.\n## Tomas.\nTOMAS:\tHi.\n# INT. B - DAY\n## Mara.\nMARA:\tHi.\n12.';
+check(fromPrinted(bare) === bare, 'a comic script is never reshaped as a printed page');
+
+require('./screenplay-examples.json').forEach(function (e) {
+  check(Paste.isScreenplay(e.in) === e.screenplay, 'a screenplay or not: ' + e.name);
+});
+
 // --- Tidying a comic paste ----------------------------------------------------
 
 // The rules it shares with ComicTidy, held to the same answers.

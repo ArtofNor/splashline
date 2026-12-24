@@ -107,6 +107,10 @@ check(str_contains(substr($html, strpos($html, 'cc-footer') ?: 0), 'Editor'), 'e
 check(Support::sniffComic("# INT. GYM - NIGHT\n") === true, 'H1 slug sniffs comic');
 check(Support::sniffComic("## **PANEL 1:** x\n") === true, 'panel label sniffs comic');
 check(Support::sniffComic("INT. GYM - NIGHT\n\nAction.\n") === null, 'screenplay sniffs neutral');
+check(Support::isComicFile('rain.md', "INT. HOUSE - DAY\n\nMARA\nOne.\n\nTOMAS\nTwo.\n") === false, 'a screenplay in a comic file is a screenplay');
+foreach (json_decode((string) file_get_contents(__DIR__ . '/screenplay-examples.json'), true) as $e) {
+    check(Support::isScreenplay($e['in']) === $e['screenplay'], 'a screenplay or not: ' . $e['name']);
+}
 check(Support::isComicFile('anything.fountain', "### NOI:\tHi\n") === true, 'content beats extension');
 check(Support::safeFilename("Act 1: Dawn") === 'Act-1-Dawn.fountain', 'colon title sanitised');
 check(Support::safeFilename("Night's End", true) === 'Nights-End.md', 'comic default extension');

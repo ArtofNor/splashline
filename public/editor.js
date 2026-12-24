@@ -48,7 +48,10 @@
   // sections, so a young document cannot be sniffed at all. Otherwise
   // detection is content-first (mirrors sniff_comic() in index.php), with the
   // extension as the last word.
+  // A screenplay pasted into a file started as a comic is still a screenplay.
+  // That is read from the words each time, so an undo takes it back too.
   function isComicDoc(text) {
+    if (Paste.isScreenplay(text)) return false;
     if (kindEl.value === 'comic') return true;
     if (kindEl.value === 'screenplay') return false;
     if (/^#\s+(INT|EXT|EST|I\/E)[.\s]/im.test(text)
@@ -1140,6 +1143,26 @@
     return true;
   }
 
+  /**
+   * A screenplay pasted into an empty comic turns the script into a
+   * screenplay, and gets the clean-up it would have had in one. Like the
+   * comic tidy, it is a step of its own.
+   */
+  function pastedScreenplay(landed) {
+    var old = getText();
+    if (!Paste.isScreenplay(old)) return false;
+    var lines = old.split('\n');
+    var end = lines.length - 1 - landed.to;
+    var clean = Paste.fromPrinted(lines.slice(landed.from, landed.to + 1).join('\n')).split('\n');
+    var text = lines.slice(0, landed.from).concat(clean, lines.slice(landed.to + 1)).join('\n');
+    var at = text.split('\n').length - 1 - end;
+    step('tidy', function () {
+      restore({ text: text, caret: { line: at, offset: text.split('\n')[at].length - landed.after } });
+    });
+    markDirty();
+    return true;
+  }
+
   editor.addEventListener('paste', function (e) {
     e.preventDefault();
     var text = (e.clipboardData || window.clipboardData).getData('text');
@@ -1148,8 +1171,10 @@
     // furniture rules would read as a printer's page number and delete.
     var landed = insertMultiline(comicMode ? text : Paste.fromPrinted(text));
     markDirty();
-    if (comicMode && landed && tidyPaste(landed)) {
-      notice = 'Pasted and tidied. Undo to keep it as it came.';
+    var play = comicMode && landed && pastedScreenplay(landed);
+    if (play || (comicMode && landed && tidyPaste(landed))) {
+      notice = play ? 'Pasted as a screenplay. Undo to keep it as it came.'
+        : 'Pasted and tidied. Undo to keep it as it came.';
       setStatus(notice);
     }
   });

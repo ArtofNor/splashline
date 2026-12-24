@@ -21,7 +21,8 @@ final class Support
      * extension can't be trusted alone. These three signatures appear in comic
      * scripts and never in screenplays: a page slug as H1, a bold panel label
      * as H2, or a tagged beat as H3. Returns null when the content says
-     * nothing either way.
+     * nothing either way. False is for a screenplay, most often one pasted into
+     * a file that was started as a comic.
      */
     public static function sniffComic(string $content): ?bool
     {
@@ -31,7 +32,24 @@ final class Support
         ) {
             return true;
         }
-        return null;
+        return self::isScreenplay($content) ? false : null;
+    }
+
+    /**
+     * Whether a whole text is plainly a screenplay, whatever its file is
+     * called: a scene heading, and more names standing alone over their words
+     * than names with a colon. Mirrors Paste.isScreenplay() in public/paste.js.
+     */
+    public static function isScreenplay(string $content): bool
+    {
+        if (preg_match('/^#{1,3}(\s|$)/m', $content) || preg_match('/^\W*(PAGE|PANEL)\b/m', $content)
+            || !preg_match('/^\s*(INT|EXT|EST|INT\.?\/EXT|I\/E)[. ]/m', $content)) {
+            return false;
+        }
+        preg_match_all('/^[ \t]*[A-Z](?:[A-Z0-9 .\'\/&#-]|\x{2019}){1,38}(\([^)\n]*\))?[ \t]*\r?\n[ \t]*\S/mu', $content, $m);
+        $alone = count(preg_grep('/^\s*(INT|EXT|EST|I\/E)\b/', $m[0] ?? [], PREG_GREP_INVERT) ?: []);
+        $tagged = preg_match_all('/^[ \t]*[A-Z](?:[A-Z0-9 .\'()-]|\x{2019}){0,38}:[ \t]*\S/mu', $content);
+        return $alone >= 2 && $alone > $tagged;
     }
 
     /** Content-first kind detection, extension as fallback. */
