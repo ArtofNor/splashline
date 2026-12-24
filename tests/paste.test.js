@@ -356,6 +356,17 @@ has('all the way-back again.', 'a line broken at a hyphen gains no space');
 has('\n\nMARA\nStay.', 'a header run into a name leaves the name');
 has('TOMAS\nRain on the river\nRain on the road\nWho will be left at the end of the day?\nOnly the rain', 'a song keeps its lines');
 
+['TEASER', 'COLD OPEN', 'ACT ONE', 'ACT II - THE HOUSE'].forEach(function (t) {
+  check(fromPrinted(lines(t, '', scenes), true) === lines(t, '', scenes), 'not a title: ' + t);
+});
+['by the river he waits.', "by Mara's car, waiting.", 'By Dawn'].forEach(function (t) {
+  check(fromPrinted(lines('Night falls.', t, '', scenes), true) === lines('Night falls.', t, '', scenes), 'not a credit: ' + t);
+});
+var dated = [];
+for (var d = 1; d < 4; d++) dated.push('INT. HOUSE - DAY', 'Rain runs down the glass of the only window in the room, and it', 'does not stop.',
+  'MARA', 'Meet me there on 12/24/25 at 7.', 'TOMAS (O.S.)', 'I know.', d + '.');
+check(fromPrinted(dated.join('\n'), true).split('Meet me there on 12/24/25 at 7.').length === 4, 'a date in a speech is not a header');
+
 check(fromPrinted('FAN 1\nHi.\n\nFAN 2\nHi.\n\nFAN 3\nHi.\n12.').indexOf('FAN 3') > -1, 'names that count up are not headers');
 var bare = '# INT. A - DAY\n## Mara.\nMARA:\tHi.\n## Tomas.\nTOMAS:\tHi.\n# INT. B - DAY\n## Mara.\nMARA:\tHi.\n12.';
 check(fromPrinted(bare) === bare, 'a comic script is never reshaped as a printed page');

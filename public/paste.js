@@ -72,8 +72,9 @@ var Paste = (function () {
    * The header a printer repeats above every page, "MY FILM - DRAFT 4/09/25 12."
    * It says the same words each time with the next page's number after them, a
    * page's worth of lines apart. FAN 1, FAN 2 and FAN 3 count up too, so one
-   * without a period after its number has to be longer than a name. A date and
-   * a page number together are proof enough on their own.
+   * without a period after its number has to be longer than a name. A line of
+   * capitals with a date and a page number is proof enough on its own; one in
+   * lower case may be somebody speaking, so it has to come round again.
    */
   var HEADER = /^(.*\S)\s+(\d{1,4})([.:]?)$/;
   var DATED = /\b\d{1,4}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/;
@@ -85,13 +86,13 @@ var Paste = (function () {
     for (var i = 0; i < lines.length; i++) {
       var m = HEADER.exec(lines[i].trim());
       if (!m) continue;
-      if (m[3] === '.' && DATED.test(m[1])) { out[i] = true; if (stems.indexOf(m[1]) < 0) stems.push(m[1]); continue; }
+      if (m[3] === '.' && DATED.test(m[1]) && isUpper(m[1])) { out[i] = true; if (stems.indexOf(m[1]) < 0) stems.push(m[1]); continue; }
       if (m[3] === '' && m[1].split(/\s+/).length < 4) continue;
       (seen[m[1]] = seen[m[1]] || []).push({ at: i, page: +m[2] });
     }
     Object.keys(seen).forEach(function (stem) {
       var all = seen[stem];
-      if (all.length < 3) return;
+      if (all.length < (DATED.test(stem) ? 2 : 3)) return;
       for (var i = 1; i < all.length; i++) {
         var pages = all[i].page - all[i - 1].page;
         if (pages < 1 || all[i].at - all[i - 1].at < pages * 15) return;
@@ -298,8 +299,12 @@ var Paste = (function () {
 
   // The line a printed title page puts between the title and the writers.
   var CREDIT = /^((written|screenplay|story|teleplay|adapted|created)\s+by|by):?$/i;
-  // The same credit with the writer on its line, "by A. N. Author".
-  var CREDITED = /^((?:(?:written|screenplay|story|teleplay|adapted|created)\s+)?by):?\s+([A-Z\u00c0-\u024f].*)$/i;
+  // The same credit with the writer on its line, "by A. N. Author". Every word
+  // of a name has a capital, which "by the river" and "by Mara's car" don't.
+  var CREDITED = /^((?:(?:written|screenplay|story|teleplay|adapted|created)\s+)?by):?\s+(\S.*)$/i;
+  var NAMES = /^[A-Z\u00c0-\u00de]\S*(\s+(&|and|de|da|del|di|la|van|von|der|bin|[A-Z\u00c0-\u00de]\S*))*$/;
+  // What opens an act or a sequence, which is part of the script and not its name.
+  var OPENER = /^(COLD OPEN(ING)?|TEASER|TAG|PROLOGUE|EPILOGUE|MONTAGE|(OVER )?BLACK|BLACK SCREEN|OPENING (CREDITS|TITLES|IMAGE|SEQUENCE)|(ACT|PART|CHAPTER|EPISODE|SEQUENCE|SCENE|REEL) (\d+|[IVX]+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)(\W.*)?)$/;
   // A draft line names a draft or is a date; anything else down there is a way
   // of reaching the writer.
   var DRAFT = /\bdrafts?\b|\brevis(ed|ion)\b|^\w+ \d{1,2},? \d{4}$|^\d{4}-\d{2}-\d{2}$/i;
@@ -318,7 +323,7 @@ var Paste = (function () {
    * under it, and a shot or a transition ends in a mark.
    */
   function loneTitle(lines) {
-    return lines.length > 0 && isUpper(lines[0]) && !/[.:!?)-]$/.test(lines[0])
+    return lines.length > 0 && isUpper(lines[0]) && !/[.:!?)-]$/.test(lines[0]) && !OPENER.test(lines[0])
       && lines.slice(1).every(function (l) { return DRAFT.test(l); });
   }
 
@@ -335,8 +340,8 @@ var Paste = (function () {
     var lines = [];
     for (var i = 0; i < region.length; i++) {
       if (region[i] === '') continue;
-      var by = i > 0 && lines.length > 0 && CREDITED.exec(region[i]);
-      if (by) lines.push(by[1], by[2]);
+      var by = top && lines.length > 0 && !/\.$/.test(lines[lines.length - 1]) && CREDITED.exec(region[i]);
+      if (by && NAMES.test(by[2])) lines.push(by[1], by[2]);
       else lines.push(region[i]);
     }
     var c = -1;
