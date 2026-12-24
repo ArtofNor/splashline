@@ -20,7 +20,8 @@ $index = (string) file_get_contents(__DIR__ . '/../public/index.php');
 
 // The editor reaches the formatter through the global, never by a bare name.
 check(str_contains($editor, 'Paste.fromPrinted('), 'editor calls Paste.fromPrinted');
-check(substr_count($editor, 'Paste.isScreenplay(') === 2, 'editor asks Paste.isScreenplay, for the file and for a paste');
+check(substr_count($editor, 'Paste.isScreenplay(') === 1, 'editor asks Paste.isScreenplay when a file opens');
+check(str_contains($editor, 'Paste.convert('), 'editor converts a paste of the other kind');
 check(preg_match('/(?<!\.)\bfromPrinted\s*\(/', $editor) === 0, 'no bare fromPrinted call left behind');
 
 // And it reads the shared classification primitives from the same place, so

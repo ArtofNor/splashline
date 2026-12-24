@@ -666,6 +666,328 @@ var Paste = (function () {
     return fixed;
   }
 
+  /*
+   * Converting. A paste never changes what kind of script it lands in: a
+   * screenplay pasted into a comic is written out as pages and panels, and a
+   * comic pasted into a screenplay as scenes. One scene is one page and one
+   * paragraph is one panel, because where a long scene breaks into pages is
+   * the writer's to say. What the other format has no place for is kept as a
+   * [note], except the layout of a comic page, which a screenplay can't hold.
+   */
+  var SCENE = /^(INT|EXT|EST|INT\.?\/EXT|I\/E)[. ]/i;
+  var NUMBER = '(\\d+|ONE|TWO|THREE|FOUR|FIVE|SIX|SEVEN|EIGHT|NINE|TEN)';
+  var LABELS = new RegExp('^[#*\\s]*(PAGE|PANEL)S?\\s+' + NUMBER + '\\b', 'im');
+  var CREDIT_KEY = /^(title|credit|authors?|writers?|artist|series|issue|source|draft date|draft|date|contact|copyright|notes|revision)\s*:/i;
+
+  /** Whether pasted text, which may be a single scene of it, is a screenplay. */
+  function fromPlay(text) {
+    if (/^#[ \t]*$|^#\s+(INT|EXT|EST|I\/E)[.\s]/im.test(text) || LABELS.test(text)) return false;
+    var scenes = /^[ \t]*(INT|EXT|EST|INT\.?\/EXT|I\/E)[. ]/im.test(text);
+    if (!scenes && /^##(\s|$)/m.test(text)) return false;
+    var lines = text.split('\n').map(function (l) { return l.trim(); });
+    var alone = 0;
+    var tagged = 0;
+    lines.forEach(function (t, i) {
+      if (/^[^:]{1,40}:\s*\S/.test(t) && isCue(t)) tagged++;
+      else if (isCharacter(t) && !SCENE.test(t) && !TRANSITION_END.test(t) && !/^[.>!~#=]/.test(t)
+        && lines[i + 1] && !isCharacter(lines[i + 1]) && t.length <= 40) alone++;
+    });
+    return scenes ? alone >= tagged : alone >= 2 && alone > tagged;
+  }
+
+  /** Whether pasted text has marks only a comic has. A screenplay's sections use # and ## too. */
+  function fromComic(text) {
+    if (/^[ \t]*(INT|EXT|EST|INT\.?\/EXT|I\/E)[. ]/im.test(text)) return false;
+    if (/^#\s+(INT|EXT|EST|I\/E)[.\s]/im.test(text) || /^###\s+[A-Z][^a-z:\n]*:/m.test(text)) return true;
+    // One "THEME: loss" in an outline isn't somebody speaking; a tab after it is.
+    var cues = text.split('\n').filter(function (l) { return isCue(l.trim()); });
+    var tabbed = cues.filter(function (l) { return /:\t/.test(l); }).length;
+    return tabbed > 1 || (/^##(\s|$)/m.test(text)
+      && (tabbed === 1 || cues.length > 1 || /^#[ \t]*$/m.test(text) || LABELS.test(text)));
+  }
+
+  /** A comic's [note]. A colon after capitals would make it somebody speaking. */
+  function comicNote(t) {
+    t = t.replace(/^\[+|\]+$/g, '').replace(/\s*:$/, '').trim();
+    return '[' + (isCue('[' + t) ? t.replace(/\s*:/, ' -') : t) + ']';
+  }
+
+  /** A screenplay's speech as beats. A break in it, like (beat), is a second balloon. */
+  function toBeats(cue, said) {
+    var m = /^(.*?)((?:\s*\([^)]*\))*)\s*\^?$/.exec(cue.replace(/^@/, ''));
+    var name = m[1].trim();
+    var voice = false;
+    var marks = [];
+    (m[2].match(/\([^)]*\)/g) || []).forEach(function (e) {
+      e = e.slice(1, -1).trim().toUpperCase();
+      if (/^CONT(['\u2019]?D|INUED|INUING)?\.?$/.test(e)) return;
+      if (/^(V\.?\s?O\.?|VOICE ?OVER)$/.test(e)) voice = true;
+      else marks.push(/^(O\.?\s?[SC]\.?|OFF[ -]?(SCREEN|CAMERA)?)$/.test(e) ? 'OFF' : e);
+    });
+    if (voice) marks = marks.filter(function (e) { return e !== 'OFF'; });
+    var parts = [{ how: [], text: [] }];
+    said.forEach(function (l) {
+      var part = parts[parts.length - 1];
+      if (!isParen(l)) { part.text.push(l.replace(/^~\s*/, '')); return; }
+      if (part.text.length) parts.push(part = { how: [], text: [] });
+      l = l.slice(1, -1).trim();
+      if (!/^(a |another )?(beat|pause)\.?$|^then$/i.test(l)) part.how.push(l);
+    });
+    var out = [];
+    parts.forEach(function (part, i) {
+      // Someone who only does something, "(yells)", still has a line of their own.
+      var line = part.text.length > 0 || parts.length === 1;
+      if (!line && !part.how.length) return;
+      var how = part.how;
+      var tag = voice ? 'CAPTION (' + [name].concat(marks).join(', ') + ')' : '';
+      if (!voice) {
+        var all = marks.concat(i > 0 ? ['LINKED'] : []);
+        var full = all.concat(how.map(function (h) { return h.toUpperCase(); }));
+        tag = name + (full.length ? ' (' + full.join(', ') + ')' : '');
+        if (line && tag.length <= 40 && !/[:()]/.test(how.join(''))) how = [];
+        else tag = name + (all.length ? ' (' + all.join(', ') + ')' : '');
+      }
+      if (line) out.push(((isCue(tag + ':') ? '' : '### ') + tag + ':\t' + part.text.join(' ')).trim());
+      how.forEach(function (h) { out.push(comicNote(h)); });
+    });
+    return out;
+  }
+
+  /**
+   * A screenplay as a comic. `at` says what the text goes into: `top` when it
+   * starts the script, `page` and `panel` when it lands under one.
+   */
+  function toComic(text, at) {
+    at = at || { top: true };
+    var page = !!at.page;
+    var panel = !!at.panel;
+    var out = [];
+    var held = []; // Notes from between two scenes, which go under the next heading.
+    text = text.replace(/\/\*([\s\S]*?)\*\//g, '[[$1]]').replace(/\[\[([\s\S]*?)\]\]/g, function (m, t) {
+      t = t.replace(/\s+/g, ' ').trim();
+      return t ? '[[' + t + ']]' : '';
+    });
+    var lines = text.split('\n').map(function (l) { return l.trim(); });
+    var filled = lines.filter(Boolean);
+    if (filled.length > 2 && filled.length === lines.length) lines = restoreBreaks(lines);
+
+    function open(needsPanel) {
+      if (!page) { out.push('#'); page = true; }
+      out = out.concat(held);
+      held = [];
+      if (needsPanel && !panel) { out.push('##'); panel = true; }
+    }
+    function note(t, next) {
+      if (next || !page) held.push(comicNote(t));
+      else out.push(comicNote(t));
+    }
+
+    var i = 0;
+    while (i < lines.length && lines[i] === '') i++;
+    if (at.top && CREDIT_KEY.test(lines[i] || '')) {
+      var keys = [];
+      for (; i < lines.length && lines[i] !== ''; i++) {
+        if (/^[A-Za-z][A-Za-z0-9 ]*:/.test(lines[i])) keys.push([lines[i].replace(/^authors:/i, 'Author:')]);
+        else keys[keys.length - 1].push(lines[i]);
+      }
+      // A comic's title page gives each key one line.
+      out.push(keys.map(function (k) {
+        var first = /:$/.test(k[0]) && k.length > 1 ? k.shift() + ' ' : '';
+        var said = first + k.join(/^title:/i.test(first || k[0]) ? ' ' : ', ');
+        for (var n = 0; n < 2; n++) said = said.replace(/(\*{1,3}|_)(\S(?:.*?\S)?)\1/g, '$2');
+        return said;
+      }).join('\n'));
+    }
+
+    var fresh = true; // At the start of a block, where a cue can be.
+    for (; i < lines.length; i++) {
+      var t = lines[i];
+      if (t === '') { fresh = true; continue; }
+      var next = lines[i + 1] || '';
+      var m;
+      if (/^={3,}$/.test(t)) { fresh = true; continue; }
+      if ((m = /^#{1,6}\s*(.*)$/.exec(t)) || (m = /^=\s*(.*)$/.exec(t))) {
+        if (m[1]) note(m[1], true);
+      } else if (/^\.[^.]/.test(t) || (fresh && SCENE.test(t))) {
+        out.push('# ' + t.replace(/^\.\s*/, '').replace(/\s*#[^#\s][^#]*#$/, ''));
+        out = out.concat(held);
+        held = [];
+        page = true;
+        panel = false;
+        fresh = true;
+        continue;
+      } else if ((m = /^>\s*(.*?)\s*<$/.exec(t))) {
+        open();
+        out.push('## ' + m[1]);
+        panel = true;
+      } else if (/^>/.test(t) || (fresh && !next && isUpper(t) && TRANSITION_END.test(t)) || /^FADE IN[.:]?$/.test(t)) {
+        note(t.replace(/^>\s*/, ''));
+      } else if (/^\[\[[^\]]*\]\]$/.test(t)) {
+        note(t);
+      } else if (fresh && next && isCharacter(t) && !/^[!~]/.test(t)) {
+        var said = [];
+        while (i + 1 < lines.length && lines[i + 1] !== '') said.push(lines[++i]);
+        open(true);
+        out = out.concat(toBeats(t, said));
+      } else {
+        var para = [t.replace(/^[!~]\s*/, '')];
+        while (lines[i + 1] && !/^[.>#=]|^\[\[/.test(lines[i + 1])) para.push(lines[++i].replace(/^[!~]\s*/, ''));
+        open();
+        // Bold at the head of a panel is read as its label.
+        out.push('## ' + para.join(' ').replace(/^(\*{2,3})(.+?)\1/, '$2'));
+        panel = true;
+      }
+      fresh = false;
+    }
+    if (held.length && !page) out.push('#');
+    return out.concat(held).join('\n\n');
+  }
+
+  // What a panel's first words say about its shape on the page. FLASHBACK and
+  // MONTAGE are part of the story, and WIDE is a shot, so they stay.
+  var SHAPE = /^(SPLASH SPREAD|BROKEN BORDER|REPEAT PANEL|9-PANEL GRID|(LARGE|BIG|TALL|THIN|WIDE) PANEL|FULL BLEED|BORDERLESS|LETTERBOX|WIDESCREEN|SLIVER|SPLASH|ACROSS|TIER( \d+)?|REPEAT|INSET|BLEED|STAT)\s*(\([^)]*\))?\s*[.,:;]\s*/;
+  var TIME = /\s+[-\u2013\u2014]\s+(DAY|NIGHT|DAWN|DUSK|MORNING|EVENING|AFTERNOON|LATER|MOMENTS LATER|SAME|CONTINUOUS)$/i;
+
+  /** Action, forced when its first words would be read as something else. */
+  function toAction(t) {
+    return SCENE.test(t) || /^[.@~>=#!]/.test(t) || (isUpper(t) && TRANSITION_END.test(t)) ? '!' + t : t;
+  }
+
+  /** A comic as a screenplay. `at.top` says it starts the script. */
+  function toScreenplay(text, at) {
+    var top = !at || at.top;
+    var out = [];
+    var was = '';     // The last scene heading, which a new page may only repeat.
+    var page = false;
+    var panel = false;
+    var beat = null;  // The speech being read: { name, lines }.
+    var gap = false;
+
+    function add(t) { beat = null; out.push(t); }
+    function grow(t) {
+      if (beat) beat.lines[beat.lines.length - 1] += ' ' + t;
+      else if (out.length && !/^\[\[/.test(out[out.length - 1])) out[out.length - 1] += ' ' + t;
+      else add(toAction(t));
+    }
+    function speak(t) {
+      var m = /^([^:]*):\s*(.*)$/.exec(t) || ['', '', t];
+      var e = /^(.*?)\s*\(([^)]*)\)$/.exec(m[1].trim()) || ['', m[1].trim(), ''];
+      var name = e[1];
+      var how = e[2];
+      var said = m[2].trim();
+      if (/^SFX$/i.test(name)) { if (said) add('SFX: ' + said); return; }
+      if (/^CAPTION/i.test(name)) {
+        // One with nobody's name on it is words on the screen.
+        if (!how || /^(LINKED|CONT)/i.test(how)) { if (said) add('SUPER: ' + said); return; }
+        name = how.split(',')[0].trim();
+        how = 'V.O.' + how.slice(how.indexOf(',') < 0 ? how.length : how.indexOf(','));
+      }
+      var mark = '';
+      var lines = [];
+      var linked = false;
+      how.split(',').forEach(function (h) {
+        h = h.trim();
+        if (/^LINKED$/i.test(h)) linked = true;
+        else if (/^(V\.O\.|THOUGHTS?)$/i.test(h)) mark = ' (V.O.)';
+        else if (/^OFF([ -]?(PANEL|SCREEN))?$/i.test(h)) mark = mark || ' (O.S.)';
+        else if (h) lines.push('(' + h.toLowerCase() + ')');
+      });
+      // "(small) Ha." is a parenthetical and the words after it.
+      var small = /^(\([^)]*\))\s+(\S.*)$/.exec(said);
+      if (small) { lines.push(small[1]); said = small[2]; }
+      // A line with no words yet keeps its place.
+      lines.push(said || '...');
+      if (linked && beat && beat.name === name) { beat.lines = beat.lines.concat(lines); return; }
+      beat = { name: name, cue: (isCharacter(name) ? '' : '@') + (name || 'UNKNOWN') + mark, lines: lines };
+      out.push(beat);
+    }
+
+    var lines = text.split('\n');
+    var head = [];
+    for (var i = 0; i < lines.length; i++) {
+      var t = lines[i].trim();
+      if (t === '') { gap = true; continue; }
+      var m = /^(#{1,3})(?:\s+(.*))?$/.exec(t);
+      var body = m ? (m[2] || '').trim() : t;
+      if (m && m[1] === '#') {
+        page = true;
+        panel = false;
+        beat = null;
+        body = body.replace(/\s*\[SPREAD\]\s*$/i, '').replace(new RegExp('^\\**PAGES?\\s+' + NUMBER + '([-\\u2013]\\w+)?\\b\\**\\s*[-\\u2013\\u2014:.]*\\s*', 'i'), '');
+        if (SCENE.test(body)) {
+          var place = body.replace(TIME, '').toUpperCase();
+          var same = place === was.replace(TIME, '').toUpperCase()
+            && (/CONTINUOUS$/i.test(body) || body.toUpperCase() === was.toUpperCase());
+          if (!same) { add(body); was = body; }
+        } else if (body) add('# ' + body);
+      } else if (m && m[1] === '##' && page) {
+        panel = true;
+        beat = null;
+        body = body.replace(/^\*\*([^*]+)\*\*:?\s*/, function (all, l) { return LABELS.test(l) ? '' : l + ' '; })
+          .replace(new RegExp('^PANELS?\\s+' + NUMBER + '\\s*[:.]\\s*'), '');
+        while (SHAPE.test(body)) body = body.replace(SHAPE, '');
+        body = body.trim();
+        // A panel nobody has described yet has nothing to say here.
+        if (body) add(toAction(body));
+        else out.push('');
+      } else if (m && m[1] === '##') {
+        if (body) add(toAction(body));
+      } else if (m || ((panel || !page) && isCue(t) && !CREDIT_KEY.test(t))) {
+        if (body) speak(body);
+      } else if (/^\[.*\]$/.test(t)) {
+        add('[[' + t.slice(1, -1).trim() + ']]');
+      } else if (!page && top && /^[A-Za-z][A-Za-z ]*:/.test(t) && !out.length) {
+        head.push(t.replace(/^writer:/i, 'Author:'));
+      } else if (panel && !gap) grow(t);
+      else if (beat) beat.lines.push(t);
+      else add(toAction(t));
+      gap = false;
+    }
+
+    var said = out.filter(Boolean).map(function (o) { return o.cue ? o.cue + '\n' + o.lines.join('\n') : o; });
+    if (head.length) said.unshift(head.join('\n'));
+    return said.join('\n\n');
+  }
+
+  /**
+   * Convert the pasted lines `from` to `to` of a whole script when they are the
+   * other kind of script, or answer null. `before` and `after` count the
+   * characters already on the first and last lines, as in tidyComic().
+   * `last` and `after` say where the caret goes: the end of what was pasted.
+   */
+  function convert(text, from, to, before, after, comic) {
+    var lines = text.split('\n');
+    var own = lines[from].slice(0, before || 0);
+    var pasted = lines.slice(from, to + 1);
+    var rest = after ? pasted[pasted.length - 1].slice(-after) : '';
+    pasted[pasted.length - 1] = pasted[pasted.length - 1].slice(0, pasted[pasted.length - 1].length - rest.length);
+    pasted[0] = pasted[0].slice(own.length);
+    pasted = pasted.join('\n').replace(/^\s*```[\w-]*\n|\n```\s*$/g, '');
+    var above = lines.slice(0, from).concat(own === '' ? [] : [own]);
+    var top = above.join('').trim() === '';
+
+    if (comic) {
+      pasted = fromPrinted(pasted, top);
+      if (!fromPlay(pasted)) return null;
+      var marks = above.map(function (l) { return (/^\s*(#{1,2})(\s|$)/.exec(l) || [])[1]; }).filter(Boolean);
+      pasted = toComic(pasted, { top: top, page: marks.indexOf('#') > -1, panel: marks[marks.length - 1] === '##' && marks.indexOf('#') > -1 });
+    } else {
+      if (!fromComic(pasted)) return null;
+      pasted = toScreenplay(pasted, { top: top });
+    }
+
+    // An empty page or panel the caret was on is the paste's to fill.
+    var mark = (/^(#{1,3})\s*$/.exec(own) || ['', ''])[1];
+    if (mark && pasted.indexOf('#') === 0 && /^#+/.exec(pasted)[0].length <= mark.length) above.pop();
+
+    // One blank line either side, however many the paste came with.
+    while (above.length && above[above.length - 1].trim() === '') above.pop();
+    var below = (rest === '' ? [] : [rest]).concat(lines.slice(to + 1));
+    while (below.length && below[0].trim() === '') below.shift();
+    var head = above.concat(above.length ? [''] : [], pasted.split('\n'));
+    return { text: head.concat(below.length ? [''] : [], below).join('\n'), last: head.length - 1 };
+  }
+
   return {
     isUpper: isUpper,
     isCharacter: isCharacter,
@@ -674,6 +996,9 @@ var Paste = (function () {
     TRANSITION_END: TRANSITION_END,
     fromPrinted: fromPrinted,
     tidyComic: tidyComic,
+    toComic: toComic,
+    toScreenplay: toScreenplay,
+    convert: convert,
     // Exposed for the tests, which pin these separately from the whole run:
     // the guard that decides whether to touch the paste at all, and the two
     // reconstructions that do the guessing.
