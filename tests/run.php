@@ -17,6 +17,7 @@ require __DIR__ . '/../src/ComicRenderer.php';
 require __DIR__ . '/../src/ComicExporter.php';
 require __DIR__ . '/../src/FountainExporter.php';
 require __DIR__ . '/../src/ComicTidy.php';
+require __DIR__ . '/../src/FountainTidy.php';
 require __DIR__ . '/../src/Support.php';
 
 $GLOBALS['pass'] = 0;
