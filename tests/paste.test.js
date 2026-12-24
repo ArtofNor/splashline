@@ -420,5 +420,52 @@ check(part.fences === 2, 'and both are counted');
 part = Paste.tidyComic(PANEL + '**NOI:** Hi\n**MAI:** Yo there', 4, 5, 9, 6);
 check(part.text === PANEL + '**NOI:** Hi\n\nMAI:\tYo there', "a first line the writer began is theirs");
 
+// --- Converting a paste of the other kind ------------------------------------
+
+function whole(t, comic) { var m = Paste.convert(t, 0, t.split('\n').length - 1, 0, 0, comic); return m && m.text; }
+var ONE = 'INT. HOUSE - DAY #4#\n\nRain falls.\nIt does not stop.\n\n';
+var TWO = 'MARA\nHello.\n\nTOMAS\nHi.\n';
+
+same(whole('Title:\n    _**Rain**_\n    Part One\nAuthors: A\nCredit: by\n\nFADE IN:\n\n' + ONE + TWO + '\nCUT TO:\n\nEXT. FIELD - DAY\n\nWind.\n', true),
+  'Title: Rain Part One\nAuthor: A\nCredit: by\n\n# INT. HOUSE - DAY\n\n[FADE IN]\n\n## Rain falls. It does not stop.\n\nMARA:\tHello.\n\nTOMAS:\tHi.\n\n[CUT TO]\n\n# EXT. FIELD - DAY\n\n## Wind.',
+  'a scene is a page and a paragraph is a panel');
+function beat(t) { return whole(ONE + t, true).split('\n\n').slice(2).join('\n\n'); }
+[['MARA (V.O.) (CONT\u2019D)\nHello.', 'CAPTION (MARA):\tHello.', 'a voice over is a caption'],
+  ['MARA (O.S.)\nHello.', 'MARA (OFF):\tHello.', 'off screen is off panel'],
+  ['MARA ^\n(quietly)\nHello\nyou.', 'MARA (QUIETLY):\tHello you.', 'a parenthetical goes in the name'],
+  ['MARA\nOne.\n(beat)\nTwo.\n(to Mai)\nThree.', 'MARA:\tOne.\n\nMARA (LINKED):\tTwo.\n\nMARA (LINKED, TO MAI):\tThree.', 'a break is a linked balloon'],
+  ['MARA\n(looking back at the long road behind them both)\nHi.', 'MARA:\tHi.\n\n[looking back at the long road behind them both]', 'one too long for a name is a note'],
+  ['MARA\nHi.\n(yells)', 'MARA:\tHi.\n\n[yells]', 'one with nothing after it is a note'],
+  ['MARA\n(yells)', 'MARA (YELLS):', 'a name with nothing said is kept'],
+  ['@McCloud\nHi.', '### McCloud:\tHi.', 'a name that is not in capitals'],
+  ['# Act two\n\n= They meet.\n\n[[check: this]]\n\n/* cut\n\nthis */', '[check: this]\n\n[cut this]\n\n[Act two]\n\n[They meet.]', 'sections and notes are notes, not pages'],
+  ['> NIGHT FALLS <\n\n!TITLE:', '## NIGHT FALLS\n\n## TITLE:', 'centered and forced lines'],
+  ['**BANG.** She turns.', '## BANG. She turns.', 'bold does not turn into a panel label']
+].forEach(function (c) { same(beat(c[0]), c[1], c[2]); });
+same(whole('INT. HOUSE - DAY\nRain falls.\nMARA\nHello.', true), '# INT. HOUSE - DAY\n\n## Rain falls.\n\nMARA:\tHello.', 'no blank lines at all');
+same(whole(TWO, true), '#\n\n##\n\nMARA:\tHello.\n\nTOMAS:\tHi.', 'speeches alone get a page and a panel');
+
+// Into the middle of a comic, on the empty panel the writer had just started.
+var mid = Paste.convert('# EXT. ROAD - DAY\n\n## Dust.\n\n## ' + TWO + '\n# EXT. HILL - DAY', 4, 9, 3, 0, true);
+same(mid.text, '# EXT. ROAD - DAY\n\n## Dust.\n\n## \n\nMARA:\tHello.\n\nTOMAS:\tHi.\n\n# EXT. HILL - DAY', 'into a comic already under way');
+same(mid.text.split('\n')[mid.last], 'TOMAS:\tHi.', 'the caret goes to the end of it');
+
+same(whole('Title: Rain\nWriter: A\n\n# PAGE 1: EXT. MARKET - NIGHT [SPREAD]\n\n## **PANEL 1:** SPLASH. INSET (TOP, LEFT). Stalls.\n\nCAPTION (NOI):\tOnce.\n\nCAPTION:\tLater.\n\nSFX:\tKRAK\n\n[a note]\n\n# EXT. MARKET - CONTINUOUS\n\n## She runs.\nFast.\n\nNOI (OFF, WHISPER):\tHey!\n\nNOI (LINKED):\tYou!\n\nNOI (THOUGHT):\t(small) Ha.\n\n#\n\n##\n\n## INT. on the sign.\n\n### Mai:\tYes.\n', false),
+  'Title: Rain\nAuthor: A\n\nEXT. MARKET - NIGHT\n\nStalls.\n\nNOI (V.O.)\nOnce.\n\nSUPER: Later.\n\nSFX: KRAK\n\n[[a note]]\n\nShe runs. Fast.\n\nNOI (O.S.)\n(whisper)\nHey!\nYou!\n\nNOI (V.O.)\n(small)\nHa.\n\n!INT. on the sign.\n\n@Mai\nYes.',
+  'a comic as a screenplay');
+same(whole('NOI:\tHi.\n\nMAI:\tYo.', false), 'NOI\nHi.\n\nMAI\nYo.', 'balloons alone');
+
+same(Paste.convert('# EXT. ROAD - DAY\n\n## ' + ONE + TWO, 2, 11, 3, 0, true).text.split('\n\n').slice(0, 3).join('|'), '# EXT. ROAD - DAY|# INT. HOUSE - DAY|## Rain falls. It does not stop.', 'a new scene replaces the empty panel it was pasted on');
+
+same(beat('**MARA** (O.S.)\nHi.'), 'MARA (OFF):\tHi.', 'a bold name loses its asterisks');
+same(whole('12 INT. HOUSE - DAY 12\n\nRain.\n\n12A EXT. ROAD 66\n\nDust.\n\n' + TWO, true),
+  '# INT. HOUSE - DAY\n\n## Rain.\n\n# EXT. ROAD 66\n\n## Dust.\n\nMARA:\tHello.\n\nTOMAS:\tHi.', 'scene numbers in the margins go, and a number of its own stays');
+same(whole('# PAGE ONE (FIVE PANELS)\n\n## PANEL 1\nThe door opens.\n\n## Panel 2: Rain.\n\nNOI:\n\tHi there.\n\n**MAI:** Yo.\n\nARTIST:\tHm.\n\nCAP:\tLater.', false),
+  'The door opens.\n\nRain.\n\nNOI\nHi there.\n\nMAI\nYo.\n\nARTIST\nHm.\n\nSUPER: Later.', 'a comic out of a chat window');
+
+[['# Act one\n\n## The house\n\nMara waits.', false], ['# Act one\n\n## The house\n\nTHEME: loss', false], [ONE + TWO, false], ['# INT. A\n\n## x\n\nNOI:\tHi.', true], ['NOI:\tHi.\n\nMAI:\tYo.', true],
+  ['One line.\nAnother.', true], ['One line.\nAnother.', false], ['# Act one\n\n' + ONE + TWO, false], ['PAGE ONE\n\nINT. A - DAY\n\nPANEL 1\nx\n\n' + TWO, true]]
+  .forEach(function (c) { check(whole(c[0], c[1]) === null, 'left alone: ' + JSON.stringify(c)); });
+
 process.stdout.write('\n#counts ' + pass + ' ' + fail + '\n');
 process.exit(fail === 0 ? 0 : 1);
