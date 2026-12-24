@@ -13,6 +13,7 @@
   var button = document.getElementById('overview');
   var main = document.querySelector('main');
   if (!button || !main) return;
+  var was = 0; // Where the reader was before the grid opened.
 
   function open() {
     return main.classList.contains('is-grid');
@@ -23,11 +24,19 @@
     button.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
 
+  /** Coming back out without picking a sheet lands wherever the reader was. */
+  function leave() {
+    toggle(false);
+    window.scrollTo(0, was);
+  }
+
   button.addEventListener('click', function () {
-    toggle(!open());
-    // Coming back out lands wherever the reader was; going in starts at the top
-    // so the first sheet is under the cursor rather than halfway up the screen.
-    if (open()) window.scrollTo(0, 0);
+    if (open()) { leave(); return; }
+    // Going in starts at the top, so the first sheet is under the cursor rather
+    // than halfway up the screen.
+    was = window.scrollY;
+    toggle(true);
+    window.scrollTo(0, 0);
   });
 
   // Picking a sheet closes the grid and leaves that page under the reader. The
@@ -41,6 +50,6 @@
   });
 
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && open()) toggle(false);
+    if (e.key === 'Escape' && open()) leave();
   });
 }());
